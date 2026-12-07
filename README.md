@@ -77,7 +77,7 @@ Q&A 매칭이 추론이 아니라 대조가 되고, 매니저가 빠뜨린 질�
 | `src/voice_ai/refine.py` | 의사 블록에 흡수된 타 화자 발화 표시 |
 | `src/voice_ai/terms.py` | 의료 용어 오인식 교정 (자모 유사도 + 문서 내 근거) |
 | `src/voice_ai/terminology.py` | 진료과별 용어 사전 (`data/terms/*.txt`) |
-| `src/voice_ai/transcribe.py` | 녹음 파일 → SenseVoice 전사 (CLI) |
+| `src/voice_ai/transcribe.py` | 녹음 파일 → 전사 (CLI). 기본 엔진은 faster-whisper |
 | `src/voice_ai/analyze.py` | 전사 하나를 끝까지 돌리는 진입점 (CLI) |
 | `src/voice_ai/sensevoice.py` | SenseVoice 출력 정규화 (태그 제거, 언어 불일치 경고) |
 | `src/voice_ai/diarization.py` | 별도 화자분리(pyannote 등) 결과를 전사와 타임스탬프로 정렬 |
@@ -147,7 +147,12 @@ curl -L -O https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recon
 curl -L -O https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx
 ```
 
-SenseVoice는 MIT 라이선스이고 비자기회귀 구조라 Whisper Large보다 빠르다.
+> **SenseVoice 는 판매본에 넣지 않는다.** 코드만 MIT이고 모델 가중치는 FunASR 모델
+> 라이선스 1.1을 따른다(출처·저작자 표기와 모델 이름 유지가 조건). 상업 이용을 허락한다는
+> 문구가 없고 저장소의 확인 요청도 답을 받지 못했다. 그래서 기본 엔진과 `run.sh` 의
+> 기본 흐름에서 뺐다. 아래 SenseVoice 내용은 시험·비교용으로만 남겨 둔다.
+
+SenseVoice 는 비자기회귀 구조라 Whisper Large보다 빠르다.
 다만 다국어 모델이라 한국어 문장을 매끄럽게 못 붙인다. 실제 녹음에서 숫자
 자체는 맞게 나왔는데("콜레스테롤이 200이 ... 216") 사이를 잇는 말이 무너졌다
 ("정상인데" → "정는", "작년에는" → "작년는").
@@ -349,7 +354,8 @@ ghost613  고지혈증 중에서 플랫태롤 이백 이 정산이 이백 십 �
 ghost613 은 한자어 수를 글자로 내놓는다. 검사 수치 추출은 숫자를 찾으므로
 "이백 십 육" 은 통째로 안 걸린다. 치매를 더 잘 들을까 해서 바꿔 봤지만,
 리포트에는 숫자가 나오는 쪽이 훨씬 중요했다. `scripts/run.sh` 가 쓰는
-whisper turbo + SenseVoice 맞대기가 기본이다.
+whisper turbo 가 기본이다. SenseVoice 맞대기는 가중치의 상업 이용 허락이 확인되지
+않아 기본에서 뺐다. 견줘 볼 때만 `VOICE_COMPARE=sensevoice` 로 켠다.
 
 ## 두 방식 비교하기
 
@@ -539,7 +545,8 @@ source .venv/bin/activate
 VOICE_MODELS=~/models ./scripts/run.sh 진료녹음.m4a 내과 2026-10-02
 ```
 
-본문은 whisper, 맞대기는 SenseVoice 로 돌리고 어긋난 자리를 표시한다. 모델이
+본문을 whisper 로 받아 적고 분석한다. `VOICE_COMPARE=sensevoice` 를 주면 SenseVoice 로
+한 번 더 받아 적어 어긋난 자리를 표시한다(시험용, 위 "전사 준비"의 주의 참고). 모델이
 하나라도 없으면 전사를 시작하기 전에 어느 파일이 없는지 알려준다.
 
 결과는 녹음 파일 옆에 쌓인다. 녹음을 어디 두든 한 건이 한 폴더에 모인다.
@@ -981,6 +988,40 @@ STT가 두 번 다 똑같이 틀리는 일은 드물다.
 의사만 정확히 갈라내면 되므로 이 병합은 목적을 해치지 않는다. 다만 텍스트만으로
 동일인 여부를 알 수는 없어 호출자가 판단해 넘겨야 한다. 자동 판단에는 성문이 필요하다.
 
+## 분석 API 서버
+
+보들 Core API 가 녹음을 맡기고 결과를 찾아가는 서버다. 모델을 한 번 올려 두고
+녹음만 바꿔 넣는다. 본문은 faster-whisper 다. `VOICE_COMPARE_MODEL` 에 다른 학습본
+폴더를 주면 두 모델을 맞대어 엇갈린 숫자·용어를 표시한다.
+
+```bash
+pip install -e ".[transcribe,faster,server]"
+```
+
+```bash
+export VOICE_API_KEY=$(python3 -c "import secrets; print(secrets.token_urlsafe(48))")
+export VOICE_MODEL=~/voice-models/fw-aihub-v3
+export VOICE_SEGMENTATION=~/voice-models/sherpa-onnx-pyannote-segmentation-3-0/model.onnx
+export VOICE_EMBEDDING=~/voice-models/3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx
+voice-serve
+```
+
+```bash
+curl -X POST "http://127.0.0.1:8080/v1/analyses/upload?speakers=3" \
+  -H "Authorization: Bearer $VOICE_API_KEY" --data-binary @녹음.m4a
+```
+
+돌려받은 `id` 로 `GET /v1/analyses/{id}` 를 부르면 상태와 결과가 온다.
+
+녹음은 분석이 끝나는 즉시 지우고, 결과는 메모리에만 두었다가 24시간 뒤에 지운다.
+로그에는 전사 내용을 남기지 않는다. 접수 내역이 메모리에 있으므로 **한 대만** 띄운다.
+
+요청·응답 모양, 오류 코드, Core API 쪽에서 만들 것은
+[docs/platform-integration.md](docs/platform-integration.md) 에 있다.
+
+서버에 올릴 때는 `deploy/` 의 묶음을 쓴다. 분석 서버와 HTTPS 프록시를 같이 띄우고,
+허용한 IP 에서 온 요청만 받는다. 순서는 같은 문서 13절에 있다.
+
 ## 현재 상태와 다음 작업
 
 지금은 **규칙 기반 베이스라인**이다. 남은 작업:
@@ -991,7 +1032,8 @@ STT가 두 번 다 똑같이 틀리는 일은 드물다.
    플랫폼이 자격 심사 때 샘플을 받아 두고 분석 때 성문 파일을 넘겨주면 된다.
 3. **온프레미스 LLM 연결** — 규칙 점수를 사전 확률로 넘기고 최종 판정과 요약을 맡긴다.
 4. **화자분리 오류 보정** — 역할 확정 후 역방향으로 오배정 발화를 재배정한다.
-5. **HTTP 계층** — Core API가 호출할 엔드포인트.
+5. **플랫폼 연결** — 서버는 붙었다(`voice-serve`). Core API 쪽 호출부와 배포가 남았다.
+   [docs/platform-integration.md](docs/platform-integration.md)
 
 ## 주의
 
