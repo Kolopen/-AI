@@ -435,6 +435,24 @@ def test_sensevoice_still_needs_tokens(capsys, tmp_path):
     assert "--tokens" in complaint
 
 
+def test_sensevoice_is_not_the_default_and_warns_when_chosen(capsys, tmp_path):
+    """가중치의 상업 이용 허락이 확인되지 않았다. 모르고 쓰는 일이 없어야 한다."""
+    from voice_ai import transcribe as module
+
+    audio = tmp_path / "x.m4a"
+    audio.touch()
+    # 엔진을 고르지 않으면 faster-whisper 다. 토큰 파일을 찾지 않는다.
+    with pytest.raises(SystemExit):
+        module.main([str(audio), "--vad", "v.onnx"])
+    complaint = capsys.readouterr().err
+    assert "--engine faster-whisper" in complaint
+    assert "상업 이용" not in complaint
+
+    with pytest.raises(SystemExit):
+        module.main([str(audio), "--engine", "sensevoice", "--model", "m.onnx", "--vad", "v.onnx"])
+    assert "상업 이용" in capsys.readouterr().err
+
+
 def test_a_private_model_says_what_to_do():
     # HuggingFace 는 비공개 저장소와 없는 저장소를 똑같이 401 로 돌려준다.
     # 역추적 40줄을 읽어도 무엇을 해야 할지는 안 나온다.

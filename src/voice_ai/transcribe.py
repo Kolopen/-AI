@@ -779,6 +779,15 @@ class FasterWhisper:
         return chunks
 
 
+# SenseVoiceSmall 가중치는 FunASR 모델 라이선스 1.1 을 따른다. 출처 표시 조건은
+# 있는데 상업 이용을 허락한다는 문구가 없고, 저장소의 확인 요청(SenseVoice #334)이
+# 답을 받지 못했다. 파는 제품에 넣을 수 없으므로 기본에서 빼고, 쓰면 알린다.
+SENSEVOICE_NOTICE = (
+    "주의: SenseVoice 가중치는 상업 이용 허락이 확인되지 않았습니다. "
+    "시험·비교에만 쓰고 판매본에는 넣지 않습니다."
+)
+
+
 def build_recognizer(
     engine: str,
     *,
@@ -1192,8 +1201,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--engine",
         choices=sorted(ENGINE_FILES),
-        default="sensevoice",
-        help="전사 엔진. sensevoice는 다국어, moonshine과 zipformer는 한국어 전용 모델이 있다.",
+        default="faster-whisper",
+        help=(
+            "전사 엔진 (기본 faster-whisper). moonshine과 zipformer는 한국어 전용 모델이 있다. "
+            "sensevoice는 가중치의 상업 이용 허락이 확인되지 않아 기본에서 뺐다."
+        ),
     )
     parser.add_argument(
         "--model", type=Path, help="sensevoice: model.onnx / faster-whisper: 폴더 또는 HF 이름"
@@ -1318,6 +1330,9 @@ def main(argv: list[str] | None = None) -> int:
         )
         _print_levels(measure_levels(audio, turns), noise_floor(audio, turns))
         return 0
+
+    if args.engine == "sensevoice":
+        print(SENSEVOICE_NOTICE, file=sys.stderr)
 
     missing = [f"--{name}" for name in ENGINE_FILES[args.engine] if getattr(args, name) is None]
     if missing:

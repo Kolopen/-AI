@@ -4,8 +4,10 @@
 #   ./scripts/run.sh 녹음.m4a [진료과] [진료일]
 #   ./scripts/run.sh 녹음.m4a 신경과 2026-10-02
 #
-# 본문은 whisper, 맞대기는 SenseVoice 다. 엔진마다 다른 자리에서 틀리므로
-# 어긋난 자리가 곧 검수가 필요한 자리다.
+# 본문은 whisper 다. 맞대기(SenseVoice)는 기본으로 돌리지 않는다. 가중치의 상업
+# 이용 허락이 확인되지 않아서다. 시험 삼아 견줄 때만 켠다.
+#   VOICE_COMPARE=sensevoice ./scripts/run.sh 녹음.m4a
+# 엔진마다 다른 자리에서 틀리므로 어긋난 자리가 곧 검수가 필요한 자리다.
 #
 # 결과는 녹음 파일 옆에 파일 이름으로 폴더를 만들어 쌓는다. 녹음을 어디
 # 두든 결과가 따라가므로 한 건이 한 폴더에 모인다. VOICE_OUT 으로 바꾼다.
@@ -38,14 +40,25 @@ SENSE="$MODELS/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17"
 SEGMENTATION="$MODELS/sherpa-onnx-pyannote-segmentation-3-0/model.onnx"
 EMBEDDING="$MODELS/3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx"
 
+COMPARE="${VOICE_COMPARE:-}"
+if [ -n "$COMPARE" ] && [ "$COMPARE" != "sensevoice" ]; then
+    echo "VOICE_COMPARE 는 비우거나 sensevoice 로 줍니다: $COMPARE" >&2
+    exit 1
+fi
+
 # 전사가 15초쯤 돌다가 파일이 없다고 깨지면 아까우니 먼저 다 확인한다.
-missing=0
-for path in \
-    "$AUDIO" \
-    "$WHISPER/turbo-encoder.int8.onnx" "$WHISPER/turbo-decoder.int8.onnx" \
-    "$WHISPER/turbo-tokens.txt" \
-    "$SENSE/model.int8.onnx" "$SENSE/tokens.txt" \
+required=(
+    "$AUDIO"
+    "$WHISPER/turbo-encoder.int8.onnx" "$WHISPER/turbo-decoder.int8.onnx"
+    "$WHISPER/turbo-tokens.txt"
     "$SEGMENTATION" "$EMBEDDING"
+)
+if [ -n "$COMPARE" ]; then
+    required+=("$SENSE/model.int8.onnx" "$SENSE/tokens.txt")
+fi
+
+missing=0
+for path in "${required[@]}"
 do
     if [ ! -f "$path" ]; then
         echo "없음: $path" >&2
@@ -77,30 +90,36 @@ voice-transcribe "$AUDIO" \
     --speakers "$SPEAKERS" --threads "$THREADS" \
     --out "$OUT/whisper.json"
 
-echo "[2/3] SenseVoice 전사 (맞대기)"
-voice-transcribe "$AUDIO" \
-    --engine sensevoice \
-    --model "$SENSE/model.int8.onnx" \
-    --tokens "$SENSE/tokens.txt" \
-    --segmentation "$SEGMENTATION" \
-    --embedding "$EMBEDDING" \
-    --speakers "$SPEAKERS" --threads "$THREADS" \
-    --out "$OUT/sense.json"
+compare_args=()
+if [ -n "$COMPARE" ]; then
+    echo "[2/3] SenseVoice 전사 (맞대기)"
+    voice-transcribe "$AUDIO" \
+        --engine sensevoice \
+        --model "$SENSE/model.int8.onnx" \
+        --tokens "$SENSE/tokens.txt" \
+        --segmentation "$SEGMENTATION" \
+        --embedding "$EMBEDDING" \
+        --speakers "$SPEAKERS" --threads "$THREADS" \
+        --out "$OUT/sense.json"
+    compare_args=(--compare "$OUT/sense.json")
+else
+    echo "[2/3] 맞대기는 건너뜁니다 (켜려면 VOICE_COMPARE=sensevoice)"
+fi
 
 echo "[3/3] 분석"
 voice-analyze "$OUT/whisper.json" \
-    --compare "$OUT/sense.json" \
+    ${compare_args[@]+"${compare_args[@]}"} \
     --department "$DEPARTMENT" \
     --date "$CONSULT_DATE" \
     | tee "$OUT/report.txt"
 
 voice-analyze "$OUT/whisper.json" \
-    --compare "$OUT/sense.json" \
+    ${compare_args[@]+"${compare_args[@]}"} \
     --department "$DEPARTMENT" \
     --date "$CONSULT_DATE" \
     --json > "$OUT/report.json"
 
 echo
 echo "전체 대화를 보려면:"
-echo "  voice-analyze $OUT/whisper.json --compare $OUT/sense.json --department $DEPARTMENT --full"
+echo "  voice-analyze $OUT/whisper.json ${compare_args[*]+${compare_args[*]} }--department $DEPARTMENT --full"
 echo "결과: $OUT/"
