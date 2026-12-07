@@ -589,9 +589,18 @@ class FasterWhisper:
         max_window_sec: float = 25.0,
         max_gap_sec: float = 1.5,
         min_chunk_duration: float = 0.6,
+        context_sec: float = 0.0,
+        context_gap_sec: float = 3.0,
         report: dict | None = None,
     ) -> list[dict]:
-        """화자분리 구간들을 1.5초 이내 간격끼리 최대 25초로 묶어 문맥 있게 전사한다."""
+        """화자분리 구간들을 1.5초 이내 간격끼리 최대 25초로 묶어 문맥 있게 전사한다.
+
+        `context_sec` 를 주면 그보다 짧은 묶음은 이웃 묶음의 말소리를 붙여 그 길이까지
+        듣는다. 이웃이 `context_gap_sec` 넘게 떨어져 있으면 붙이지 않는다.
+        2~5초짜리 묶음을 따로 들려주면 whisper 가 앞뒤 말을 몰라 "코가 원래"를
+        "코파 원래"로, 결제기 안내를 "혈뇨 직원해"로 적는다. 붙여 들은 뒤에는 그
+        묶음의 시간 안에 든 낱말만 남기므로 이웃 묶음의 말이 두 번 나오지 않는다.
+        """
         if not turns:
             return []
         ordered = sorted(turns, key=lambda t: t[1])
@@ -616,16 +625,56 @@ class FasterWhisper:
         min_samples = int(min_chunk_duration * SAMPLE_RATE)
         max_samples = int(max_window_sec * SAMPLE_RATE)
 
-        for grp in groups:
-            raw_start = grp[0][1]
-            raw_end = max(t[2] for t in grp)
+        spans = [(g[0][1], max(t[2] for t in g)) for g in groups]
+        context_ms = round(min(context_sec, max_window_sec) * 1000)
+        context_gap_ms = round(context_gap_sec * 1000)
+        # 낱말 시각은 0.몇 초씩 어긋난다. 묶음 끝에서 이만큼은 봐준다.
+        keep_slack_ms = 500
+
+        for number, grp in enumerate(groups):
+            raw_start, raw_end = spans[number]
             win_start_ms = max(0, raw_start - pad_ms)
             win_end_ms = min(total_ms, raw_end + pad_ms)
 
-            piece = audio[int(win_start_ms * SAMPLE_RATE / 1000) : int(win_end_ms * SAMPLE_RATE / 1000)]
-            if len(piece) < min_samples:
+            if (win_end_ms - win_start_ms) * SAMPLE_RATE // 1000 < min_samples:
                 _note(report, "너무 짧음", None)
                 continue
+
+            # 문맥은 이웃 말소리에서만 가져온다. 말이 없는 자리까지 붙였더니 수납
+            # 창구 잡음에서 "오늘 저녁 식당에 왔어요" 를 지어내고 있던 말을 잃었다.
+            # 이웃 묶음이 context_gap 안에 이어져 있을 때만 그 묶음 쪽으로 넓힌다.
+            keep: tuple[int, int] | None = None
+            extra = context_ms - (win_end_ms - win_start_ms)
+            if extra > 0:
+                own_start_ms, own_end_ms = win_start_ms, win_end_ms
+                left_limit = max(0, own_start_ms - extra // 2)
+                edge = raw_start
+                for start, end in reversed(spans[:number]):
+                    if edge - end > context_gap_ms or win_start_ms <= left_limit:
+                        break
+                    win_start_ms = max(left_limit, start - pad_ms)
+                    edge = start
+                right_limit = min(total_ms, own_end_ms + extra - (own_start_ms - win_start_ms))
+                edge = raw_end
+                for start, end in spans[number + 1 :]:
+                    if start - edge > context_gap_ms or win_end_ms >= right_limit:
+                        break
+                    win_end_ms = min(right_limit, end + pad_ms)
+                    edge = end
+                if (win_start_ms, win_end_ms) != (own_start_ms, own_end_ms):
+                    # 붙여 들었으면 이 묶음의 낱말만 남긴다. 이웃과는 사이 한가운데에서 가른다.
+                    keep_lo = raw_start - keep_slack_ms
+                    keep_hi = raw_end + keep_slack_ms
+                    if number > 0:
+                        keep_lo = max(keep_lo, (spans[number - 1][1] + raw_start) // 2)
+                    if number + 1 < len(groups):
+                        keep_hi = min(keep_hi, (raw_end + spans[number + 1][0]) // 2)
+                    keep = (keep_lo, keep_hi)
+
+            def inside(start_ms: int, end_ms: int, keep=keep) -> bool:
+                return keep is None or keep[0] <= (start_ms + end_ms) // 2 <= keep[1]
+
+            piece = audio[int(win_start_ms * SAMPLE_RATE / 1000) : int(win_end_ms * SAMPLE_RATE / 1000)]
 
             def pick_speaker(start_ms: int, end_ms: int, local_turns=grp) -> str:
                 best_spk = None
@@ -693,6 +742,8 @@ class FasterWhisper:
                         for w in words:
                             ws = base_ms + round(w.start * 1000)
                             we = base_ms + round(w.end * 1000)
+                            if not inside(ws, we):
+                                continue
                             spk = pick_speaker(ws, we)
                             if cur_spk is None:
                                 cur_spk, cur_start, cur_end = spk, ws, we
@@ -714,6 +765,8 @@ class FasterWhisper:
                             continue
                         ss = base_ms + round(seg.start * 1000)
                         se = base_ms + round(seg.end * 1000)
+                        if not inside(ss, se):
+                            continue
                         chunks.append(
                             {
                                 "index": len(chunks),
@@ -1195,6 +1248,13 @@ def main(argv: list[str] | None = None) -> int:
         help="인접 화자구간을 묶어 전사 후 화자 매핑 (faster-whisper 기본 켜짐)",
     )
     parser.add_argument(
+        "--context",
+        type=float,
+        default=0.0,
+        metavar="초",
+        help="묶음이 이보다 짧으면 앞뒤 소리를 붙여 이 길이로 듣는다 (--pack-turns 와 함께, 0 이면 끔)",
+    )
+    parser.add_argument(
         "--language",
         default="ko",
         help="전사 언어. auto로 두면 한국어를 중국어로 잘못 잡는 일이 있다.",
@@ -1307,7 +1367,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.whole_audio and isinstance(recognizer, FasterWhisper):
             chunks = recognizer.transcribe_whole(audio, turns, report=report)
         elif args.pack_turns and isinstance(recognizer, FasterWhisper):
-            chunks = recognizer.transcribe_packed(audio, turns, min_chunk_duration=args.min_chunk, report=report)
+            chunks = recognizer.transcribe_packed(
+                audio, turns, min_chunk_duration=args.min_chunk, context_sec=args.context, report=report
+            )
         else:
             chunks = transcribe_turns(
                 audio,
