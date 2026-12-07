@@ -17,12 +17,15 @@ dependencies = [
 transcribe = ["sherpa-onnx>=1.10"]
 # 한국어 파인튜닝 whisper 를 쓸 때. CTranslate2 형식이라 ONNX 변환이 없다.
 faster = ["faster-whisper>=1.1"]
-dev = ["pytest>=8.0"]
+# 분석 API 서버를 띄울 때. 전사까지 하므로 transcribe, faster 도 함께 깐다.
+server = ["fastapi>=0.110", "uvicorn>=0.29"]
+dev = ["pytest>=8.0", "httpx>=0.27"]
 
 [project.scripts]
 voice-enroll = "voice_ai.enroll:main"
 voice-transcribe = "voice_ai.transcribe:main"
 voice-analyze = "voice_ai.analyze:main"
+voice-serve = "voice_ai.server:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

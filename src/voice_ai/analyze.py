@@ -104,7 +104,12 @@ def analyze_without_speakers(
         qa_pairs=pairs,
         registered=registered,
         report_draft=build_report_draft(
-            labelled, roles, drug_terms=terms.drugs, test_terms=terms.tests, consult_date=consult_date
+            labelled,
+            roles,
+            drug_terms=terms.drugs,
+            test_terms=terms.tests,
+            condition_terms=terms.conditions,
+            consult_date=consult_date,
         ),
         warnings=warnings,
         labelled=labelled,
@@ -234,7 +239,12 @@ def analyze_with_speakers(
         qa_pairs=pairs,
         registered=registered,
         report_draft=build_report_draft(
-            utterances, roles, drug_terms=terms.drugs, test_terms=terms.tests, consult_date=consult_date
+            utterances,
+            roles,
+            drug_terms=terms.drugs,
+            test_terms=terms.tests,
+            condition_terms=terms.conditions,
+            consult_date=consult_date,
         ),
         warnings=warnings,
         labelled=utterances,
@@ -248,6 +258,91 @@ def load(path: Path) -> tuple[list[Utterance], list[str]]:
     payload = json.loads(path.read_text(encoding="utf-8"))
     chunks = payload if isinstance(payload, list) else payload.get("chunks", [])
     return sensevoice.parse_chunks(chunks)
+
+
+def to_payload(result: AnalysisResult, facts, corrections: list) -> dict:
+    """분석 결과를 밖으로 내보내는 모양. `--json` 과 서버가 같은 것을 쓴다.
+
+    매니저가 보는 것과 관리자가 보는 것을 나눠 담는다. 경고는 진료실에서
+    할 수 있는 일이 없으므로 매니저 쪽에 넣지 않는다.
+    """
+    operations = summarize(result.warnings, term_corrections=len(corrections))
+    return {
+        "speakers": [asdict(s) for s in result.speakers],
+        "qa_pairs": [asdict(p) for p in result.qa_pairs],
+        "facts": asdict(facts),
+        "report_draft": asdict(result.report_draft),
+        "term_corrections": [asdict(c) for c in corrections],
+        "operations": asdict(operations),
+    }
+
+
+def analyze_chunks(
+    chunks: list[dict],
+    *,
+    compare_chunks: list[dict] | None = None,
+    department: str | None = None,
+    consult_date: dt.date | None = None,
+    questions: dict[str, str] | None = None,
+) -> dict:
+    """전사 청크를 받아 `--json` 과 같은 결과를 사전으로 돌려준다.
+
+    파일을 거치지 않으므로 서버가 쓴다. 전사가 비어 있으면 ValueError 를 낸다.
+    결과에는 역할이 붙은 대화 전문(`transcript`)을 더한다. 명령줄에서는 `--full`
+    로 눈으로 보지만, 서버를 부른 쪽은 화면에 그릴 원문이 따로 없다.
+    """
+    terms = terminology.load(department)
+    utterances, warnings = sensevoice.parse_chunks(chunks)
+    if not utterances:
+        raise ValueError("전사 내용이 비어 있습니다.")
+
+    compare = sensevoice.parse_chunks(compare_chunks)[0] if compare_chunks else None
+    consult_date = consult_date or dt.date.today()
+    has_speakers = any(u.speaker_tag for u in utterances)
+    if has_speakers and _diarization_collapsed(utterances):
+        has_speakers = False
+        warnings.append(
+            "화자분리가 사실상 한 사람만 내놓아 문장 단위 판정으로 내려갔습니다. "
+            "녹음에 목소리가 하나뿐이거나 화자분리가 실패한 것입니다."
+        )
+
+    managers = {c.get("speaker") for c in chunks if c.get("is_manager")}
+    result = (
+        analyze_with_speakers(
+            utterances,
+            terms=terms,
+            compare_with=compare,
+            consult_date=consult_date,
+            manager_speaker_tag=next(iter(managers)) if len(managers) == 1 else None,
+            questions=questions or {},
+        )
+        if has_speakers
+        else analyze_without_speakers(
+            utterances, terms=terms, consult_date=consult_date, questions=questions or {}
+        )
+    )
+    result.warnings = warnings + result.warnings
+
+    labelled = result.labelled or utterances
+    corrections = find_corrections(utterances, set(terms.all_terms), terms.misheard)
+    roles_by_tag = {sp.speaker_tag: sp.role for sp in result.speakers}
+    facts = extract_facts(labelled, roles_by_tag, terms, corrections, alternate=compare)
+
+    payload = to_payload(result, facts, corrections)
+    # 보호자가 미리 남긴 질문마다 물었는지와 답. 질문을 받았을 때만 채워진다.
+    payload["registered_questions"] = [asdict(r) for r in result.registered]
+    payload["transcript"] = [
+        {
+            "start_ms": u.start_ms,
+            "end_ms": u.end_ms,
+            "speaker": u.speaker_tag,
+            "role": roles_by_tag.get(u.speaker_tag, Role.UNKNOWN),
+            "text": u.text,
+        }
+        for u in labelled
+    ]
+    # 열거형과 날짜를 글자로 바꿔 둔다. 받는 쪽이 그대로 JSON 으로 내보낸다.
+    return json.loads(json.dumps(payload, ensure_ascii=False, default=str))
 
 
 def manager_tag(path: Path) -> str | None:
@@ -593,17 +688,7 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     if args.json:
-        # 매니저가 보는 것과 관리자가 보는 것을 나눠 담는다. 경고는 진료실에서
-        # 할 수 있는 일이 없으므로 매니저 쪽에 넣지 않는다.
-        operations = summarize(result.warnings, term_corrections=len(corrections))
-        print(json.dumps({
-            "speakers": [asdict(s) for s in result.speakers],
-            "qa_pairs": [asdict(p) for p in result.qa_pairs],
-            "facts": asdict(facts),
-            "report_draft": asdict(result.report_draft),
-            "term_corrections": [asdict(c) for c in corrections],
-            "operations": asdict(operations),
-        }, ensure_ascii=False, indent=2, default=str))
+        print(json.dumps(to_payload(result, facts, corrections), ensure_ascii=False, indent=2, default=str))
         return 0
 
     print(f"화자 판정 ({'화자 라벨 있음' if has_speakers else '문장 단위'})")
