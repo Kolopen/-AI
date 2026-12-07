@@ -260,9 +260,31 @@ def identify_doctor(profiles: list[SpeakerProfile]) -> tuple[str | None, float]:
     return top_tag, _margin_to_confidence(top_score - runner_up)
 
 
+# 점수가 똑같을 때 앞에 있는 역할이 이긴다. 비의료인의 기본값은 환자이고
+# (PATIENT_PRIOR), 매니저와 간호사는 점수로 이겨야 그 역할이 된다.
+# sentence_role 이 동점에서 고르는 순서와 같다.
+#
+# 순서를 정해 두지 않으면 실행할 때마다 답이 달라진다. 실제 녹음에서 한 화자의
+# 매니저 점수와 환자 점수가 1.92 로 같았는데, 배정 후보를 set 에 담아 고르다
+# 보니 같은 전사가 해시 시드에 따라 환자와 매니저를 오갔다.
+TIE_BREAK_ORDER = (Role.PATIENT, Role.MANAGER, Role.NURSE, Role.UNKNOWN)
+
+
 def _non_doctor_roles(manager_locked: bool) -> list[Role]:
-    roles = [Role.PATIENT, Role.NURSE] if manager_locked else [Role.MANAGER, Role.PATIENT, Role.NURSE]
-    return roles
+    """의사가 아닌 화자가 받을 수 있는 역할. 동점일 때 이기는 순서대로 돌려준다."""
+    return [
+        role
+        for role in TIE_BREAK_ORDER
+        if role is not Role.UNKNOWN and not (manager_locked and role is Role.MANAGER)
+    ]
+
+
+def _tie_break(assignment: tuple[Role, ...]) -> tuple[int, ...]:
+    """점수가 같은 배정끼리 견줄 때 쓰는 값. 클수록 먼저 고른다.
+
+    앞선 화자부터 TIE_BREAK_ORDER 에서 앞에 있는 역할을 받은 배정이 이긴다.
+    """
+    return tuple(-TIE_BREAK_ORDER.index(role) for role in assignment)
 
 
 def _assignment_score(
@@ -347,11 +369,16 @@ def classify(
             open_profiles.append(profile)
 
     if open_profiles:
+        # 동점일 때 누가 "앞선 화자"인지는 태그로 정한다. 화자가 넘어온 순서에
+        # 기대면 같은 대화가 호출자에 따라 다르게 판정된다.
+        open_profiles.sort(key=lambda p: p.speaker_tag)
         candidates = _non_doctor_roles(bool(locked))
         padded = candidates + [Role.UNKNOWN] * max(0, len(open_profiles) - len(candidates))
+        # 후보를 set 에 담지 않는다. Role 은 문자열 enum 이라 순회 순서가 프로세스마다
+        # 달라진다. 중복은 순서를 지키며 걷어내고, 동점은 _tie_break 가 가른다.
         best = max(
-            set(permutations(padded, len(open_profiles))),
-            key=lambda a: _assignment_score(open_profiles, matrix, a),
+            dict.fromkeys(permutations(padded, len(open_profiles))),
+            key=lambda a: (_assignment_score(open_profiles, matrix, a), _tie_break(a)),
         )
 
         for profile, role in zip(open_profiles, best):
