@@ -1,0 +1,7 @@
+# 서버가 쓰는 패키지. pyproject.toml 의 transcribe, faster, server 와 같다.
+av
+numpy
+sherpa-onnx
+faster-whisper
+fastapi
+uvicorn

@@ -1,0 +1,16 @@
+# 이미지에 넣지 않는 것. 실제 녹음과 전사가 섞여 들어가지 않게 넓게 막는다.
+.git
+.venv
+venv
+**/__pycache__
+*.egg-info
+.pytest_cache
+tests
+docs
+scripts
+data/real
+deploy/.env
+**/*.m4a
+**/*.wav
+**/*.mp3
+**/*.json
