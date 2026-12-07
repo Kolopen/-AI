@@ -302,3 +302,42 @@ def test_수치도_말하고_복용도_말하면_약이다():
     )
 
     assert "비타민" in facts.drugs
+
+
+def test_제쳐_둔_병은_진단이_아니다():
+    """"편도염보다는 인후염"에서 편도염을 올리면 의사의 말과 반대가 된다."""
+    terms = terminology.load("이비인후과")
+    facts = extract(
+        [Utterance("D", 25_000, 30_000, "편도염보다는 인후염이 가깝고요.")],
+        {"D": Role.DOCTOR},
+        terms,
+    )
+
+    assert [name for name, _ in facts.diagnoses] == ["인후염"]
+
+
+def test_뿌리는_약의_기간과_쓰는_때도_값으로_나온다():
+    terms = terminology.load("이비인후과")
+    facts = extract(
+        [
+            Utterance("D", 30_000, 34_000, "약은 한 3일 드려볼까요?"),
+            Utterance("D", 36_000, 42_000, "스프레이는 주무시기 1시간 전에 매일매일 뿌리시고요."),
+        ],
+        {"D": Role.DOCTOR},
+        terms,
+    )
+
+    assert facts.duration == ["3일"]
+    assert facts.schedule == ["주무시기 1시간 전", "매일"]
+    assert "스프레이" in facts.drugs
+
+
+def test_앓은_날수는_값으로_올리지_않는다():
+    terms = terminology.load("이비인후과")
+    facts = extract(
+        [Utterance("D", 2_000, 9_000, "한 일주일 동안 그냥 뒀는데 잘 안 낫는 것 같아요.")],
+        {"D": Role.DOCTOR},
+        terms,
+    )
+
+    assert facts.duration == []

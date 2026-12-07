@@ -17,6 +17,7 @@ import re
 from dataclasses import dataclass, field
 
 from .models import Role, Utterance
+from .prescription import BEFORE_SLEEP, INTERVAL, durations
 from .roles import split_sentences
 from .terminology import Terminology
 from .schedule import mask_broken_numbers, mask_dates, mask_periods
@@ -38,15 +39,14 @@ _EFFORT = re.compile(r"([가-힣]{2,6})\s*(?:도|를|을)?\s*열심히")
 # 복용 주기. 값만 필요하므로 걸린 부분만 떼어낸다. 문장을 통째로 실으면
 # "하루에 하나하시면만 드시면 되니까" 처럼 깨진 어미가 따라온다.
 _SCHEDULE = re.compile(
-    r"하루(?:에)?\s*(?:하나|한\s*개|한\s*알|한\s*번|[한두세네\d]\s*(?:번|알|개|정|캡슐))"
-    r"|아침저녁|하루\s*[한두세네\d]\s*끼|식후|식전|자기\s*전|매일"
+    r"하루(?:에)?\s*(?:하나|한\s*개|한\s*알|한\s*번|[한두세네\d]\s*(?:번|알|개|정|캡슐|회))"
+    r"|아침저녁|하루\s*[한두세네\d]\s*끼|식후|식전|매일"
+    rf"|{BEFORE_SLEEP}|{INTERVAL}"
 )
 
-# 처방 기간. 뒤·후가 붙으면 다음 방문까지의 간격이지 처방 기간이 아니다.
-# "4주 뒤에 보겠습니다"가 4주치 처방으로 잡히던 자리다.
-_DURATION = re.compile(
-    r"(?:[\d]+|한|두|세|네|다섯|여섯|열)\s*(?:달|개월|주일|주)\s*(?:분|치)?(?!\s*(?:뒤|후))"
-)
+# 병명 바로 뒤에 "보다는"이 오면 의사가 그 병을 제쳐 둔 것이다. "감기보다는
+# 알러지 비염이 가깝고요"의 감기를 진단에 올리면 반대로 적는 셈이다.
+_RULED_OUT = re.compile(r"보다는?")
 
 # 이상이 없다고 말한 항목. 진단으로 올리면 없는 병이 기록에 남는다.
 _NORMAL = re.compile(r"괜찮|이상\s*없|문제\s*없|없으세|없어요")
@@ -250,8 +250,11 @@ def extract(
             position = compact.find(condition)
             if position == -1 or condition in seen_conditions:
                 continue
-            seen_conditions.add(condition)
             after = compact[position + len(condition) : position + len(condition) + _NORMAL_WINDOW]
+            # 본 것으로 치지 않는다. 뒤에서 그 병이라고 하면 그때 올린다.
+            if _RULED_OUT.match(after):
+                continue
+            seen_conditions.add(condition)
             if _NORMAL.search(after):
                 facts.normal.append(condition)
             elif _UNCONFIRMED.search(after):
@@ -270,8 +273,7 @@ def extract(
             value = " ".join(match.group().split())
             if value not in facts.schedule:
                 facts.schedule.append(value)
-        for match in _DURATION.finditer(sentence):
-            value = " ".join(match.group().split())
+        for value in durations(sentence):
             # "두 달"과 "두 달분"은 같은 말이다. 긴 쪽만 남긴다.
             if any(value.startswith(kept) for kept in facts.duration):
                 facts.duration = [k for k in facts.duration if not value.startswith(k)]

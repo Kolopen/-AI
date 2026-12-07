@@ -226,3 +226,67 @@ def test_같은_낱말로_묻는_질문은_담지_않는다():
 
     for question in ("치매 진단이 뭔가요", "검사 언제 받아요", "약 먹으면 졸려요"):
         assert not _PLAN.search(question), question
+
+
+ENT_CONDITIONS = frozenset({"중이염", "인후염", "편도염", "기침"})
+
+
+def test_쓰는_때를_말한_문장도_복용_주기다():
+    """먹는 약이 아니면 "하루 한 번"이 아니라 "주무시기 전에 넣으시고"라고 한다."""
+    draft = build_report_draft(
+        [Utterance("D", 40_000, 45_000, "주무시기 30분 전에 한 방울씩 넣으시고요.")],
+        {"D": Role.DOCTOR},
+    )
+
+    assert "주무시기 30분 전에" in draft.medication_schedule_note
+
+
+def test_단위_없이_말한_처방_기간도_담는다():
+    draft = build_report_draft(
+        [
+            Utterance("D", 30_000, 34_000, "약은 한 3일 드려볼까요?"),
+            Utterance("D", 50_000, 53_000, "3일 약 같이 드릴게요."),
+        ],
+        {"D": Role.DOCTOR},
+    )
+
+    assert "약은 한 3일 드려볼까요" in draft.medication_notes
+    assert "3일 약 같이 드릴게요" in draft.medication_notes
+
+
+def test_앓은_날수는_처방_기간이_아니다():
+    """화자분리가 보호자를 의사와 한 사람으로 묶으면 보호자 말이 여기까지 온다."""
+    draft = build_report_draft(
+        [Utterance("D", 2_000, 9_000, "약을 안 먹이고 한 일주일 동안 그냥 뒀는데 잘 안 낫는 것 같아요.")],
+        {"D": Role.DOCTOR},
+    )
+
+    assert draft.medication_notes == ""
+
+
+def test_수치_없이_병명으로_말한_판단도_소견이다():
+    draft = build_report_draft(
+        [
+            Utterance("D", 20_000, 24_000, "귀가 원래 좀 중이염이 있어요."),
+            Utterance("D", 25_000, 30_000, "편도염보다는 인후염이 가깝고요."),
+        ],
+        {"D": Role.DOCTOR},
+        condition_terms=ENT_CONDITIONS,
+    )
+
+    assert "중이염이 있어요" in draft.treatment_notes
+    assert "인후염이 가깝고요" in draft.treatment_notes
+
+
+def test_병명이_들어_있어도_판단이_아니면_소견이_아니다():
+    draft = build_report_draft(
+        [
+            Utterance("D", 5_000, 8_000, "전에 중이염이 있었나요?"),
+            Utterance("D", 40_000, 43_000, "이건 기침약입니다."),
+            Utterance("D", 44_000, 47_000, "기침 나면 물을 자주 드세요."),
+        ],
+        {"D": Role.DOCTOR},
+        condition_terms=ENT_CONDITIONS,
+    )
+
+    assert draft.treatment_notes == ""

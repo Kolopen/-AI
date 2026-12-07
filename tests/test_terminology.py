@@ -124,3 +124,12 @@ def test_distant_context_does_not_trigger_a_confusion():
     ]
 
     assert find_confusions(transcript, terms.confusable) == []
+
+
+def test_이비인후과_사전은_닮은_병명을_둘_다_가진다():
+    terms = terminology.load("이비인후과")
+
+    assert "비염" in terms.conditions
+    assert "코스프레이" in terms.drugs
+    # 한쪽만 있으면 나머지를 그쪽으로 끌어당긴다.
+    assert {"비염", "위염"} <= set(terms.confusable)

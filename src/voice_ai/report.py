@@ -14,8 +14,11 @@ from __future__ import annotations
 import datetime as dt
 import re
 
+from collections.abc import Callable
+
 from .models import ReportDraft, Role, Utterance
-from .roles import split_sentences
+from .prescription import BEFORE_SLEEP, INTERVAL, durations
+from .roles import QUESTION_PATTERN, split_sentences
 from .facts import is_lab_value
 from .schedule import find_next_visit, mask_dates
 
@@ -39,18 +42,27 @@ _PLAN = re.compile(
     r"(?:하겠|드리겠|보겠|겠습니다|합니다|습니다|하지는|하지\s*않|않겠|해야|하세요|드립니다)"
 )
 
-# 복용 주기.
+# 복용 주기. 먹는 약만 있는 것이 아니라서 "주무시기 1시간 전에 뿌리시고"처럼
+# 쓰는 때를 말한 자리도 받는다.
 _SCHEDULE = re.compile(
-    r"하루(에)?\s*(한|두|세|네|\d)\s*(번|알|개|정|캡슐)"
-    r"|매일|아침|점심|저녁|식후|식전|자기\s*전|하나씩|한\s*알씩"
+    r"하루(에)?\s*(한|두|세|네|\d)\s*(번|알|개|정|캡슐|회)"
+    r"|매일|아침|점심|저녁|식후|식전|하나씩|한\s*알씩"
+    rf"|{BEFORE_SLEEP}|{INTERVAL}"
 )
 
-# 처방 기간. "일"은 숫자와 분·치가 둘 다 붙어야 센다. "불편한 일이", "잊어버린
-# 일" 처럼 관형사 뒤의 의존명사 "일"이 "한 일"로 걸려 들어오기 때문이다.
-# 뒤·후가 붙으면 다음 방문까지의 간격이지 처방 기간이 아니다.
-_DURATION = re.compile(
-    r"(?:\d+|한|두|세|네|다섯|여섯|열)\s*(?:달|개월|주일|주)\s*(?:분|치|씩)?(?!\s*(?:뒤|후))"
-    r"|\d+\s*일\s*(?:분|치)"
+# 의사의 판단. 병명 바로 뒤에 붙는 말로 가른다. 검사 수치가 없는 과에서는
+# 이것이 소견의 전부다.
+#
+#   코가 원래 좀 비염이 있어요
+#   감기보다는 알러지 비염이 가깝고요
+#
+# 병명만 보면 "감기약입니다"와 증상을 묻는 말이 걸린다. 띄어쓰기를 지운
+# 글에서 병명 뒤 몇 글자만 본다.
+_JUDGMENT_TAIL = re.compile(
+    r"보다는"
+    r"|(?:이|가)(?:원래|좀|조금|약간)*(?:있어요|있습니다|있네요|있으시네요|있으십니다|가깝|의심|맞습니다|맞아요)"
+    r"|(?:으로|로)(?:보입니다|보여요|보이네요|보이고요)"
+    r"|(?:입니다|이에요|예요|이네요|이시네요|이고요)"
 )
 
 # 다음 방문.
@@ -60,12 +72,6 @@ _NEXT_VISIT = re.compile(
     r"(\d+|한|두|세|네|여섯|일|이|삼|사|오|육|칠|팔|구|십)\s*(달|개월|주|주일|년)\s*(뒤|후|있다가)"
     r"|재검|재진|다시\s*(오|보|와)|다음에\s*(오|뵈|봐)|다음\s*진료|경과\s*(보|관찰)"
 )
-
-
-# findings 는 이미 걸러진 목록인데 _collect 가 같은 목록을 _FINDING 으로 한 번
-# 더 거른다. 그래서 "점수 하나만으로 치매라고 진단하지는 않습니다" 처럼
-# 검사·결과·수치가 없는 결론이 두 번째 체에서 떨어졌다. 두 그물을 합쳐 넘긴다.
-_FINDING_OR_PLAN = re.compile(f"{_FINDING.pattern}|{_PLAN.pattern}")
 
 
 def _stamp(utterance: Utterance) -> str:
@@ -86,7 +92,7 @@ def _doctor_sentences(
 
 def _collect(
     pairs: list[tuple[Utterance, str]],
-    pattern: re.Pattern[str],
+    pattern: re.Pattern[str] | Callable[[str], object],
     *,
     mask: bool = False,
 ) -> str:
@@ -94,12 +100,14 @@ def _collect(
 
     `mask` 를 켜면 날짜와 시각을 지우고 맞춘다. "10월 20일에 오세요"의 20일이
     처방 기간으로 잡히던 자리다. 내보내는 문장은 언제나 원문 그대로다.
+    패턴 대신 문장을 받아 참·거짓을 내는 함수를 줘도 된다.
     """
+    matches = pattern.search if isinstance(pattern, re.Pattern) else pattern
     seen: set[str] = set()
     lines: list[str] = []
     for utterance, sentence in pairs:
         target = mask_dates(sentence) if mask else sentence
-        if not pattern.search(target) or sentence in seen:
+        if not matches(target) or sentence in seen:
             continue
         seen.add(sentence)
         lines.append(f"{_stamp(utterance)} {sentence}")
@@ -118,17 +126,36 @@ def _inside_test(drug: str, spoken: str, test_terms: frozenset[str]) -> bool:
     )
 
 
+def _states_diagnosis(sentence: str, condition_terms: frozenset[str]) -> bool:
+    """의사가 병명을 판단으로 말한 문장인지 본다. 묻는 말은 판단이 아니다."""
+    if not condition_terms or QUESTION_PATTERN.search(sentence):
+        return False
+    compact = re.sub(r"\s+", "", sentence)
+    for term in condition_terms:
+        name = re.sub(r"\s+", "", term)
+        start = compact.find(name)
+        while start != -1:
+            if _JUDGMENT_TAIL.match(compact, start + len(name)):
+                return True
+            start = compact.find(name, start + 1)
+    return False
+
+
 def build_report_draft(
     utterances: list[Utterance],
     roles: dict[str, Role],
     *,
     drug_terms: frozenset[str] = frozenset(),
     test_terms: frozenset[str] = frozenset(),
+    condition_terms: frozenset[str] = frozenset(),
     consult_date: dt.date | None = None,
 ) -> ReportDraft:
     """의사 발언에서 리포트 항목별로 관련 문장을 발췌한다.
 
     약품란에는 약 이름만 넣는다. 질환명과 검사명이 섞이면 리포트가 못 쓰게 된다.
+
+    `condition_terms`를 주면 "비염이 있어요"처럼 수치 없이 병명으로 말한 판단도
+    소견에 넣는다.
 
     `consult_date`를 주면 "10월 20일날 오세요" 같은 문장에서 후속 예약 날짜를
     값으로 뽑아 `next_visit_at`에 넣는다. 말한 날짜에는 연도가 없으므로
@@ -141,6 +168,7 @@ def build_report_draft(
         for u, s in pairs
         if (_FINDING.search(s) and (_NUMBER.search(mask_dates(s)) or "수치" in s))
         or _PLAN.search(s)
+        or _states_diagnosis(s, condition_terms)
     ]
 
     # 전사는 "간 보호제", 사전은 "간보호제"처럼 띄어쓰기가 어긋나므로 공백을 지우고 맞춘다.
@@ -167,10 +195,11 @@ def build_report_draft(
             next_visit_note = f"{line}\n{next_visit_note}".rstrip()
 
     return ReportDraft(
-        treatment_notes=_collect(findings, _FINDING_OR_PLAN),
+        # findings 는 위에서 이미 걸렀다. 한 번 더 거르면 병명 판단이 떨어진다.
+        treatment_notes=_collect(findings, lambda _: True),
         medication_name=", ".join(names),
         medication_schedule_note=_collect(pairs, _SCHEDULE, mask=True),
-        medication_notes=_collect(pairs, _DURATION, mask=True),
+        medication_notes=_collect(pairs, durations),
         next_visit_note=next_visit_note,
         next_visit_at=visit.iso if visit is not None else None,
         # 자연어 생성이 필요한 유일한 항목. 매니저가 확인하며 쓴다.
