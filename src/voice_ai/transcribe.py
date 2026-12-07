@@ -248,7 +248,7 @@ PATHLESS_ENGINES = frozenset({"faster-whisper"})
 # 구간이 이보다 길면 조용한 자리에서 끊는다. whisper 는 30초 창으로 돌아가서
 # 그보다 짧게 끊으면 남는 자리를 묵음으로 채우고도 같은 시간을 쓴다. 10초로
 # 끊으면 문맥만 잘리고 세 배 느려진다.
-DEFAULT_MAX_CHUNK = {"whisper": 30.0}
+DEFAULT_MAX_CHUNK = {"whisper": 30.0, "faster-whisper": 30.0}
 FALLBACK_MAX_CHUNK = 10.0
 
 
@@ -364,13 +364,25 @@ class _Stream:
         self.audio = np.asarray(audio, dtype=np.float32)
 
 
-def confident(segment) -> bool:
+def confident(segment, *, min_logprob: float = AVG_LOGPROB_MIN) -> bool:
     """모델이 스스로 내놓은 신호로 지어낸 구간을 가린다."""
     return (
         segment.no_speech_prob <= NO_SPEECH_MAX
-        and segment.avg_logprob >= AVG_LOGPROB_MIN
+        and segment.avg_logprob >= min_logprob
         and segment.compression_ratio <= COMPRESSION_MAX
     )
+
+
+def _resolve_device(device: str) -> tuple[str, str]:
+    if device == "auto":
+        import ctranslate2
+
+        if ctranslate2.get_cuda_device_count() > 0:
+            return "cuda", "float16"
+        return "cpu", "int8"
+    if device == "cuda":
+        return "cuda", "float16"
+    return "cpu", "int8"
 
 
 class FasterWhisper:
@@ -391,17 +403,26 @@ class FasterWhisper:
         language: str = "ko",
         num_threads: int = 4,
         hotwords: str | None = None,
+        device: str = "auto",
+        min_logprob: float = -1.0,
     ) -> None:
         from faster_whisper import WhisperModel
 
+        resolved_device, compute_type = _resolve_device(device)
         try:
             self.model = WhisperModel(
-                model, device="cpu", compute_type="int8", cpu_threads=num_threads
+                model,
+                device=resolved_device,
+                compute_type=compute_type,
+                cpu_threads=num_threads,
             )
         except Exception as error:  # noqa: BLE001 - 어느 라이브러리가 던질지 모른다
             raise RuntimeError(_model_hint(model, error)) from error
         self.language = language
         self.hotwords = hotwords
+        self.min_logprob = min_logprob
+        self.device = resolved_device
+        self.compute_type = compute_type
 
     def create_stream(self) -> _Stream:
         return _Stream()
@@ -421,7 +442,7 @@ class FasterWhisper:
         )
         return [
             (s.text.strip(), round(s.no_speech_prob, 3), round(s.avg_logprob, 3),
-             round(s.compression_ratio, 2), confident(s))
+             round(s.compression_ratio, 2), confident(s, min_logprob=self.min_logprob))
             for s in segments
         ]
 
@@ -439,20 +460,270 @@ class FasterWhisper:
             vad_filter=False,
         )
         decoded = list(segments)
-        kept = [s for s in decoded if confident(s)]
+        kept = [s for s in decoded if confident(s, min_logprob=self.min_logprob)]
         # 버린 것도 남긴다. 조용히 사라지면 구간 수가 왜 줄었는지 알 수 없다.
         self.rejected = [
             (s.text.strip(), round(s.no_speech_prob, 3), round(s.avg_logprob, 3),
              round(s.compression_ratio, 2))
             for s in decoded
-            if not confident(s)
+            if not confident(s, min_logprob=self.min_logprob)
         ]
         self.last = [
             (s.text.strip(), round(s.no_speech_prob, 3), round(s.avg_logprob, 3),
-             round(s.compression_ratio, 2), confident(s))
+             round(s.compression_ratio, 2), confident(s, min_logprob=self.min_logprob))
             for s in kept
         ]
         stream.result.text = " ".join(s.text.strip() for s in kept).strip()
+
+    def transcribe_whole(
+        self,
+        audio: np.ndarray,
+        turns: list[tuple[str, int, int]],
+        *,
+        report: dict | None = None,
+    ) -> list[dict]:
+        """오디오 전체를 한 번에 전사하고 타임스탬프로 화자를 붙인다."""
+        segments, _ = self.model.transcribe(
+            audio,
+            language=self.language,
+            hotwords=self.hotwords,
+            beam_size=5,
+            condition_on_previous_text=False,
+            vad_filter=True,
+            vad_parameters={"min_silence_duration_ms": 500},
+            word_timestamps=True,
+        )
+
+        def pick_speaker(start_ms: int, end_ms: int) -> str:
+            if not turns:
+                return "speaker_00"
+            best_spk = None
+            best_ov = 0
+            for spk, ts, te in turns:
+                ov = min(end_ms, te) - max(start_ms, ts)
+                if ov > best_ov:
+                    best_ov = ov
+                    best_spk = spk
+            if best_spk is not None:
+                return best_spk
+            mid = (start_ms + end_ms) // 2
+            nearest = min(turns, key=lambda t: min(abs(mid - t[1]), abs(mid - t[2])))
+            return nearest[0]
+
+        chunks: list[dict] = []
+        for seg in segments:
+            if not confident(seg, min_logprob=self.min_logprob):
+                _note(
+                    report,
+                    "확신 없어 버림",
+                    [(seg.text.strip(), round(seg.no_speech_prob, 3), round(seg.avg_logprob, 3), round(seg.compression_ratio, 2))],
+                )
+                continue
+            words = list(seg.words or [])
+            if words:
+                cur_spk: str | None = None
+                cur_start = 0
+                cur_end = 0
+                cur_texts: list[str] = []
+
+                def flush() -> None:
+                    nonlocal cur_spk, cur_texts
+                    if not cur_texts or cur_spk is None:
+                        return
+                    raw = _clean("".join(cur_texts))
+                    if not raw:
+                        return
+                    if looks_repeated(raw):
+                        _note(report, "같은 말 되풀이", [(raw, 0, 0, 0)])
+                        return
+                    chunks.append(
+                        {
+                            "index": len(chunks),
+                            "speaker": cur_spk,
+                            "start_ms": cur_start,
+                            "end_ms": cur_end,
+                            "raw_text": raw,
+                        }
+                    )
+
+                for w in words:
+                    ws = round(w.start * 1000)
+                    we = round(w.end * 1000)
+                    spk = pick_speaker(ws, we)
+                    if cur_spk is None:
+                        cur_spk, cur_start, cur_end = spk, ws, we
+                        cur_texts = [w.word]
+                    elif spk == cur_spk:
+                        cur_end = max(cur_end, we)
+                        cur_texts.append(w.word)
+                    else:
+                        flush()
+                        cur_spk, cur_start, cur_end = spk, ws, we
+                        cur_texts = [w.word]
+                flush()
+            else:
+                raw = _clean(seg.text)
+                if not raw:
+                    continue
+                if looks_repeated(raw):
+                    _note(report, "같은 말 되풀이", [(raw, 0, 0, 0)])
+                    continue
+                ss = round(seg.start * 1000)
+                se = round(seg.end * 1000)
+                chunks.append(
+                    {
+                        "index": len(chunks),
+                        "speaker": pick_speaker(ss, se),
+                        "start_ms": ss,
+                        "end_ms": se,
+                        "raw_text": raw,
+                    }
+                )
+        return chunks
+
+    def transcribe_packed(
+        self,
+        audio: np.ndarray,
+        turns: list[tuple[str, int, int]],
+        *,
+        max_window_sec: float = 25.0,
+        max_gap_sec: float = 1.5,
+        min_chunk_duration: float = 0.6,
+        report: dict | None = None,
+    ) -> list[dict]:
+        """화자분리 구간들을 1.5초 이내 간격끼리 최대 25초로 묶어 문맥 있게 전사한다."""
+        if not turns:
+            return []
+        ordered = sorted(turns, key=lambda t: t[1])
+        total_ms = round(len(audio) * 1000 / SAMPLE_RATE)
+        max_win_ms = round(max_window_sec * 1000)
+        max_gap_ms = round(max_gap_sec * 1000)
+        pad_ms = 150
+
+        groups: list[list[tuple[str, int, int]]] = [[ordered[0]]]
+        for turn in ordered[1:]:
+            cur = groups[-1]
+            g_start = cur[0][1]
+            g_end = max(t[2] for t in cur)
+            gap = turn[1] - g_end
+            new_len = max(g_end, turn[2]) - g_start
+            if gap <= max_gap_ms and new_len <= max_win_ms:
+                cur.append(turn)
+            else:
+                groups.append([turn])
+
+        chunks: list[dict] = []
+        min_samples = int(min_chunk_duration * SAMPLE_RATE)
+        max_samples = int(max_window_sec * SAMPLE_RATE)
+
+        for grp in groups:
+            raw_start = grp[0][1]
+            raw_end = max(t[2] for t in grp)
+            win_start_ms = max(0, raw_start - pad_ms)
+            win_end_ms = min(total_ms, raw_end + pad_ms)
+
+            piece = audio[int(win_start_ms * SAMPLE_RATE / 1000) : int(win_end_ms * SAMPLE_RATE / 1000)]
+            if len(piece) < min_samples:
+                _note(report, "너무 짧음", None)
+                continue
+
+            def pick_speaker(start_ms: int, end_ms: int, local_turns=grp) -> str:
+                best_spk = None
+                best_ov = 0
+                for spk, ts, te in local_turns:
+                    ov = min(end_ms, te) - max(start_ms, ts)
+                    if ov > best_ov:
+                        best_ov = ov
+                        best_spk = spk
+                if best_spk is not None:
+                    return best_spk
+                mid = (start_ms + end_ms) // 2
+                nearest = min(local_turns, key=lambda t: min(abs(mid - t[1]), abs(mid - t[2])))
+                return nearest[0]
+
+            for offset, part in _split_long(piece, max_samples):
+                if len(part) < min_samples:
+                    _note(report, "너무 짧음", None)
+                    continue
+                base_ms = win_start_ms + round(offset * 1000 / SAMPLE_RATE)
+                segments, _ = self.model.transcribe(
+                    part,
+                    language=self.language,
+                    hotwords=self.hotwords,
+                    beam_size=5,
+                    condition_on_previous_text=False,
+                    vad_filter=False,
+                    word_timestamps=True,
+                )
+                for seg in segments:
+                    if not confident(seg, min_logprob=self.min_logprob):
+                        _note(
+                            report,
+                            "확신 없어 버림",
+                            [(seg.text.strip(), round(seg.no_speech_prob, 3), round(seg.avg_logprob, 3), round(seg.compression_ratio, 2))],
+                        )
+                        continue
+                    words = list(seg.words or [])
+                    if words:
+                        cur_spk: str | None = None
+                        cur_start = 0
+                        cur_end = 0
+                        cur_texts: list[str] = []
+
+                        def flush() -> None:
+                            nonlocal cur_spk, cur_texts
+                            if not cur_texts or cur_spk is None:
+                                return
+                            raw = _clean("".join(cur_texts))
+                            if not raw:
+                                return
+                            if looks_repeated(raw):
+                                _note(report, "같은 말 되풀이", [(raw, 0, 0, 0)])
+                                return
+                            chunks.append(
+                                {
+                                    "index": len(chunks),
+                                    "speaker": cur_spk,
+                                    "start_ms": cur_start,
+                                    "end_ms": cur_end,
+                                    "raw_text": raw,
+                                }
+                            )
+
+                        for w in words:
+                            ws = base_ms + round(w.start * 1000)
+                            we = base_ms + round(w.end * 1000)
+                            spk = pick_speaker(ws, we)
+                            if cur_spk is None:
+                                cur_spk, cur_start, cur_end = spk, ws, we
+                                cur_texts = [w.word]
+                            elif spk == cur_spk:
+                                cur_end = max(cur_end, we)
+                                cur_texts.append(w.word)
+                            else:
+                                flush()
+                                cur_spk, cur_start, cur_end = spk, ws, we
+                                cur_texts = [w.word]
+                        flush()
+                    else:
+                        raw = _clean(seg.text)
+                        if not raw:
+                            continue
+                        if looks_repeated(raw):
+                            _note(report, "같은 말 되풀이", [(raw, 0, 0, 0)])
+                            continue
+                        ss = base_ms + round(seg.start * 1000)
+                        se = base_ms + round(seg.end * 1000)
+                        chunks.append(
+                            {
+                                "index": len(chunks),
+                                "speaker": pick_speaker(ss, se),
+                                "start_ms": ss,
+                                "end_ms": se,
+                                "raw_text": raw,
+                            }
+                        )
+        return chunks
 
 
 def build_recognizer(
@@ -466,6 +737,8 @@ def build_recognizer(
     num_threads: int = 4,
     language: str = "ko",
     hotwords: str | None = None,
+    device: str = "auto",
+    min_logprob: float = AVG_LOGPROB_MIN,
 ):
     """엔진에 맞는 인식기를 만든다.
 
@@ -501,7 +774,12 @@ def build_recognizer(
 
     if engine == "faster-whisper":
         return FasterWhisper(
-            str(model), language=language, num_threads=num_threads, hotwords=hotwords
+            str(model),
+            language=language,
+            num_threads=num_threads,
+            hotwords=hotwords,
+            device=device,
+            min_logprob=min_logprob,
         )
     if engine == "sensevoice":
         return sherpa_onnx.OfflineRecognizer.from_sense_voice(
@@ -897,8 +1175,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--denoise",
         action=argparse.BooleanOptionalAction,
-        default=True,
-        help="쉬는 틈에서 잡음을 재서 걷어낸 뒤 전사한다. 깨끗한 녹음이면 뺄 것이 적어 거의 그대로 간다.",
+        default=None,
+        help="쉬는 틈에서 잡음을 재서 걷어낸 뒤 전사한다 (whisper 계열은 기본 끔).",
     )
     parser.add_argument(
         "--levels",
@@ -907,6 +1185,15 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--out", type=Path, default=Path("chunks.json"))
     parser.add_argument("--threads", type=int, default=4)
+    parser.add_argument("--device", choices=("auto", "cpu", "cuda"), default="auto", help="faster-whisper 실행 장치")
+    parser.add_argument("--min-logprob", type=float, default=-1.0, help="확신도 하한 (기본 -1.0)")
+    parser.add_argument("--whole-audio", action="store_true", help="구간 분할 없이 전체 전사 후 화자 매핑 (faster-whisper 전용)")
+    parser.add_argument(
+        "--pack-turns",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="인접 화자구간을 묶어 전사 후 화자 매핑 (faster-whisper 기본 켜짐)",
+    )
     parser.add_argument(
         "--language",
         default="ko",
@@ -944,6 +1231,8 @@ def main(argv: list[str] | None = None) -> int:
     if not args.audio.is_file():
         parser.error(f"녹음 파일이 없습니다: {args.audio}")
 
+    if args.denoise is None:
+        args.denoise = args.engine not in ("faster-whisper", "whisper")
     if args.max_chunk is None:
         args.max_chunk = default_max_chunk(args.engine)
     if args.min_chunk is None:
@@ -988,6 +1277,8 @@ def main(argv: list[str] | None = None) -> int:
         num_threads=args.threads,
         language=args.language,
         hotwords=hotwords,
+        device=args.device,
+        min_logprob=args.min_logprob,
     )
 
     audio = load_audio(args.audio)
@@ -1013,14 +1304,19 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"잡음 {before:.4f} -> {noise_floor(audio, turns):.4f} 로 걷었습니다.")
         print(f"화자 {len(speakers)}명, 발언 {len(turns)}구간을 찾았습니다. 전사를 시작합니다.")
         report: dict = {}
-        chunks = transcribe_turns(
-            audio,
-            turns,
-            recognizer=recognizer,
-            max_chunk_duration=args.max_chunk,
-            min_chunk_duration=args.min_chunk,
-            report=report,
-        )
+        if args.whole_audio and isinstance(recognizer, FasterWhisper):
+            chunks = recognizer.transcribe_whole(audio, turns, report=report)
+        elif args.pack_turns and isinstance(recognizer, FasterWhisper):
+            chunks = recognizer.transcribe_packed(audio, turns, min_chunk_duration=args.min_chunk, report=report)
+        else:
+            chunks = transcribe_turns(
+                audio,
+                turns,
+                recognizer=recognizer,
+                max_chunk_duration=args.max_chunk,
+                min_chunk_duration=args.min_chunk,
+                report=report,
+            )
         _print_dropped(report)
         if args.manager:
             chunks = _mark_manager(audio, turns, chunks, args.manager, args.embedding, args.threads)
