@@ -1,0 +1,97 @@
+{
+  "department": "이비인후과",
+  "expect": {
+    "treatment_notes": [
+      "오른쪽고막이빨갛게부어있네요",
+      "급성중이염입니다",
+      "왼쪽은괜찮아요"
+    ],
+    "medication_name": [
+      "항생제",
+      "해열제"
+    ],
+    "medication_schedule_note": [
+      "하루세번",
+      "식후에먹이세요"
+    ],
+    "medication_notes": [
+      "7일동안끝까지먹여야해요"
+    ],
+    "next_visit_note": [
+      "일주일뒤에고막다시보겠습니다"
+    ],
+    "anywhere": [
+      "열이내리면보내셔도됩니다",
+      "귀에물들어가지않게"
+    ]
+  },
+  "forbid": [
+    "수영장다녀와서",
+    "귀를볼게요"
+  ],
+  "next_visit_at": null,
+  "summary": [
+    [
+      "diagnosis",
+      "진단",
+      "중이염"
+    ],
+    [
+      "normal",
+      "왼쪽",
+      null
+    ],
+    [
+      "medication",
+      "약",
+      "항생제"
+    ],
+    [
+      "medication",
+      "약",
+      "해열제"
+    ],
+    [
+      "how",
+      "항생제",
+      "하루 3번"
+    ],
+    [
+      "how",
+      "항생제",
+      "식후"
+    ],
+    [
+      "how",
+      "해열제",
+      "38도"
+    ],
+    [
+      "duration",
+      "항생제",
+      "7일"
+    ],
+    [
+      "lifestyle",
+      "물",
+      null
+    ],
+    [
+      "next_visit",
+      "다음 진료",
+      "1주 뒤"
+    ]
+  ],
+  "summary_forbid": [
+    [
+      "diagnosis",
+      null,
+      "감기"
+    ],
+    [
+      "diagnosis",
+      null,
+      "콧물"
+    ]
+  ]
+}

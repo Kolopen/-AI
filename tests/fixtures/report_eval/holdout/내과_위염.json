@@ -1,0 +1,93 @@
+{
+  "department": "내과",
+  "expect": {
+    "treatment_notes": [
+      "위입구쪽에염증이있고",
+      "역류성식도염입니다",
+      "나쁜모양은아니었어요"
+    ],
+    "medication_name": [
+      "위장약",
+      "물약"
+    ],
+    "medication_schedule_note": [
+      "아침식전30분에한알",
+      "필요할때만드세요"
+    ],
+    "medication_notes": [
+      "한달치드리겠습니다"
+    ],
+    "next_visit_note": [
+      "12월15일에오셔서",
+      "조직검사결과"
+    ],
+    "anywhere": [
+      "바로눕지마시고",
+      "자기세시간전부터는",
+      "맵고기름진음식은피하세요"
+    ]
+  },
+  "forbid": [
+    "혹시나쁜건아니죠",
+    "내시경결과보여드릴게요"
+  ],
+  "next_visit_at": "2026-12-15",
+  "summary": [
+    [
+      "diagnosis",
+      "진단",
+      "역류성식도염"
+    ],
+    [
+      "medication",
+      "약",
+      "위장약"
+    ],
+    [
+      "medication",
+      "약",
+      "물약"
+    ],
+    [
+      "how",
+      "위장약",
+      "식전 30분"
+    ],
+    [
+      "how",
+      "위장약",
+      "아침"
+    ],
+    [
+      "how",
+      "물약",
+      "필요할 때"
+    ],
+    [
+      "duration",
+      null,
+      "1달"
+    ],
+    [
+      "lifestyle",
+      "눕",
+      null
+    ],
+    [
+      "lifestyle",
+      "커피",
+      "피하기"
+    ],
+    [
+      "lifestyle",
+      "3시간 전",
+      null
+    ],
+    [
+      "next_visit",
+      "다음 진료",
+      "12월 15일"
+    ]
+  ],
+  "summary_forbid": []
+}

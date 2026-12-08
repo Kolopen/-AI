@@ -23,6 +23,8 @@ _KINDS: list[tuple[str, re.Pattern[str]]] = [
     ("confusable_term", re.compile(r"일 수 있습니다\. 주변에")),
     ("number_disagreement", re.compile(r"숫자가 엇갈립니다")),
     ("term_disagreement", re.compile(r"다른 엔진")),
+    ("doctor_not_found", re.compile(r"의사를 찾지 못해 문장 단위")),
+    ("diarization_collapsed", re.compile(r"화자분리가 사실상 한 사람만")),
 ]
 
 

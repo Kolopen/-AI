@@ -1,0 +1,111 @@
+{
+  "department": "내과",
+  "expect": {
+    "treatment_notes": [
+      "138에86",
+      "아직조금높습니다",
+      "꾸준히드시는게맞습니다"
+    ],
+    "medication_name": [
+      "암로디핀"
+    ],
+    "medication_schedule_note": [
+      "하루한번아침식사후에한알"
+    ],
+    "medication_notes": [
+      "4주치드릴게요"
+    ],
+    "medication_change_summary": [
+      "5밀리에서10밀리로올리겠습니다"
+    ],
+    "next_visit_note": [
+      "4주뒤에뵙겠습니다",
+      "수첩에적어오세요"
+    ],
+    "anywhere": [
+      "국물음식은좀줄이시고",
+      "걷기를하세요",
+      "술은되도록끊으시는게"
+    ]
+  },
+  "forbid": [
+    "아침에어지러운건",
+    "평생먹어야하는지",
+    "어서오세요"
+  ],
+  "next_visit_at": null,
+  "summary": [
+    [
+      "test",
+      "혈압",
+      "138"
+    ],
+    [
+      "medication",
+      "약",
+      "암로디핀"
+    ],
+    [
+      "change",
+      "암로디핀",
+      "10밀리"
+    ],
+    [
+      "how",
+      null,
+      "하루 1번"
+    ],
+    [
+      "how",
+      null,
+      "아침"
+    ],
+    [
+      "how",
+      null,
+      "식후"
+    ],
+    [
+      "how",
+      null,
+      "1알"
+    ],
+    [
+      "duration",
+      null,
+      "4주"
+    ],
+    [
+      "lifestyle",
+      "국물",
+      "줄이기"
+    ],
+    [
+      "lifestyle",
+      "걷기",
+      "30분"
+    ],
+    [
+      "lifestyle",
+      "술",
+      "끊기"
+    ],
+    [
+      "homework",
+      "혈압",
+      "적어"
+    ],
+    [
+      "next_visit",
+      "다음 진료",
+      "4주 뒤"
+    ]
+  ],
+  "summary_forbid": [
+    [
+      "medication",
+      null,
+      "혈압약"
+    ]
+  ]
+}

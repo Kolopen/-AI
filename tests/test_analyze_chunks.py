@@ -61,3 +61,47 @@ def test_보호자가_남긴_질문마다_결과를_낸다():
 
 def test_질문을_주지_않으면_질문_결과는_비어_있다():
     assert analyze_chunks(CHUNKS)["registered_questions"] == []
+
+
+def test_의사를_못_찾으면_문장마다_다시_갈라_리포트를_건진다():
+    """화자분리가 의사와 보호자를 한 사람으로 묶으면 의사가 없는 것으로 나오고 리포트가 빈다."""
+    merged = [
+        {"speaker": "speaker_00", "start_ms": 0, "end_ms": 4000, "raw_text": "아이가 어제부터 귀가 아프다고 해요."},
+        {"speaker": "speaker_00", "start_ms": 4000, "end_ms": 9000, "raw_text": "오른쪽 고막이 부어 있네요. 급성 중이염입니다."},
+        {"speaker": "speaker_00", "start_ms": 9000, "end_ms": 14000, "raw_text": "항생제는 7일 치 드릴게요. 하루 세 번 식후에 먹이세요."},
+        {"speaker": "speaker_01", "start_ms": 14000, "end_ms": 16000, "raw_text": "네 알겠습니다."},
+        {"speaker": "speaker_01", "start_ms": 16000, "end_ms": 18000, "raw_text": "감사합니다 수고하세요."},
+    ]
+
+    result = analyze_chunks(merged, department="이비인후과", consult_date=dt.date(2026, 12, 8))
+
+    assert "7일 치 드릴게요" in result["report_draft"]["medication_notes"]
+    assert result["operations"]["counts"].get("doctor_not_found") == 1
+
+
+def test_문장_단위로_내려가도_두_모델을_맞댄다():
+    """화자분리가 한 사람만 내놓은 녹음에서도 숫자가 엇갈린 자리를 알려야 한다."""
+    one = [
+        {"speaker": "speaker_00", "start_ms": 0, "end_ms": 5000, "raw_text": "콜레스테롤이 216이니까 조금 높습니다."},
+        {"speaker": "speaker_00", "start_ms": 5000, "end_ms": 9000, "raw_text": "네 알겠습니다."},
+    ]
+    other = [
+        {"speaker": "speaker_00", "start_ms": 0, "end_ms": 5000, "raw_text": "콜레스테롤이 260이니까 조금 높습니다."},
+        {"speaker": "speaker_00", "start_ms": 5000, "end_ms": 9000, "raw_text": "네 알겠습니다."},
+    ]
+
+    result = analyze_chunks(one, compare_chunks=other, department="내과", consult_date=dt.date(2026, 12, 8))
+
+    assert result["operations"]["counts"].get("number_disagreement") == 1
+
+
+def test_화자분리가_뭉치면_종류_이름을_남긴다():
+    """보들 서버는 이 이름을 보고 매니저에게 "더 꼼꼼히 확인" 표시를 띄운다."""
+    one = [
+        {"speaker": "speaker_00", "start_ms": 0, "end_ms": 5000, "raw_text": "콜레스테롤이 216이니까 조금 높습니다."},
+        {"speaker": "speaker_00", "start_ms": 5000, "end_ms": 9000, "raw_text": "네 알겠습니다."},
+    ]
+
+    result = analyze_chunks(one, department="내과", consult_date=dt.date(2026, 12, 8))
+
+    assert result["operations"]["counts"].get("diarization_collapsed") == 1

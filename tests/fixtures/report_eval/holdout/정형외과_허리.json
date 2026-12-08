@@ -1,0 +1,98 @@
+{
+  "department": "정형외과",
+  "expect": {
+    "treatment_notes": [
+      "디스크가왼쪽으로튀어나와있어요",
+      "힘빠지는건없고요",
+      "주사와약으로먼저치료합니다",
+      "신경차단술주사한번맞고가세요"
+    ],
+    "medication_name": [
+      "근이완제",
+      "소염진통제"
+    ],
+    "medication_schedule_note": [
+      "하루세번식후에"
+    ],
+    "medication_notes": [
+      "일주일치드릴게요"
+    ],
+    "next_visit_note": [
+      "일주일뒤에주사효과확인하겠습니다"
+    ],
+    "anywhere": [
+      "무거운거들지마시고",
+      "30분마다일어나서걸으세요",
+      "바로응급실로오셔야합니다"
+    ]
+  },
+  "forbid": [
+    "한달쯤됐어요",
+    "수술해야하나요"
+  ],
+  "next_visit_at": null,
+  "summary": [
+    [
+      "diagnosis",
+      "진단",
+      "디스크"
+    ],
+    [
+      "medication",
+      "약",
+      "근이완제"
+    ],
+    [
+      "medication",
+      "약",
+      "소염진통제"
+    ],
+    [
+      "how",
+      null,
+      "하루 3번"
+    ],
+    [
+      "how",
+      null,
+      "식후"
+    ],
+    [
+      "duration",
+      null,
+      "1주"
+    ],
+    [
+      "lifestyle",
+      "무거운",
+      null
+    ],
+    [
+      "lifestyle",
+      "앉아",
+      null
+    ],
+    [
+      "lifestyle",
+      null,
+      "30분마다"
+    ],
+    [
+      "caution",
+      null,
+      "힘이 빠지면"
+    ],
+    [
+      "next_visit",
+      "다음 진료",
+      "1주 뒤"
+    ]
+  ],
+  "summary_forbid": [
+    [
+      "medication",
+      null,
+      "진통제"
+    ]
+  ]
+}

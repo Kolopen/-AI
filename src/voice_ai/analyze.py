@@ -31,9 +31,10 @@ from .report import build_report_draft
 from .roles import classify, sentence_role, split_sentences
 from .crosscheck import cross_check
 from .facts import extract as extract_facts
+from .summary import build_summary
 from .operations import summarize
 from .turns import group_turns
-from .terms import apply_corrections, find_confusions, find_corrections
+from .terms import apply_corrections, corrected_text, find_confusions, find_corrections
 
 
 
@@ -260,7 +261,7 @@ def load(path: Path) -> tuple[list[Utterance], list[str]]:
     return sensevoice.parse_chunks(chunks)
 
 
-def to_payload(result: AnalysisResult, facts, corrections: list) -> dict:
+def to_payload(result: AnalysisResult, facts, corrections: list, summary: list | None = None) -> dict:
     """분석 결과를 밖으로 내보내는 모양. `--json` 과 서버가 같은 것을 쓴다.
 
     매니저가 보는 것과 관리자가 보는 것을 나눠 담는다. 경고는 진료실에서
@@ -272,9 +273,29 @@ def to_payload(result: AnalysisResult, facts, corrections: list) -> dict:
         "qa_pairs": [asdict(p) for p in result.qa_pairs],
         "facts": asdict(facts),
         "report_draft": asdict(result.report_draft),
+        # 요약본. 초안을 "앞말 - 뒷말" 낱말로 줄인 것으로, 화면이 그림으로 그린다.
+        "report_summary": [asdict(item) for item in summary or []],
         "term_corrections": [asdict(c) for c in corrections],
         "operations": asdict(operations),
     }
+
+
+def _summary(labelled, roles_by_tag, terms, consult_date, corrections=()) -> list:
+    # 용어 교정을 반영한다. "관보제"는 사전에 없어 약으로 알아보지 못한다. 교정 목록은
+    # 결과의 `term_corrections` 에도 남으므로, 고친 말이 맞는지는 거기서 확인할 수 있다.
+    if corrections:
+        labelled = [
+            Utterance(u.speaker_tag, u.start_ms, u.end_ms, corrected_text(u.text, corrections))
+            for u in labelled
+        ]
+    return build_summary(
+        labelled,
+        roles_by_tag,
+        drug_terms=terms.drugs,
+        test_terms=terms.tests,
+        condition_terms=terms.conditions,
+        consult_date=consult_date,
+    )
 
 
 def analyze_chunks(
@@ -321,14 +342,32 @@ def analyze_chunks(
             utterances, terms=terms, consult_date=consult_date, questions=questions or {}
         )
     )
+    if has_speakers and not any(sp.role is Role.DOCTOR for sp in result.speakers):
+        # 화자분리가 의사와 보호자를 한 사람으로 묶으면 그 화자는 의사도 보호자도 아닌
+        # 것으로 판정되고, 의사 말만 뽑는 리포트는 통째로 빈다. 실제 녹음(이비인후과,
+        # 보호자 동반)에서 그랬다. 문장마다 다시 가르면 의사 말을 건질 수 있다.
+        # 다른 사람 말이 의사 말로 섞일 수 있으므로 반드시 알린다.
+        result = analyze_without_speakers(
+            utterances, terms=terms, consult_date=consult_date, questions=questions or {}
+        )
+        warnings.append(
+            "화자분리로 의사를 찾지 못해 문장 단위 판정으로 다시 했습니다. "
+            "리포트의 의사 말에 다른 사람 말이 섞였을 수 있습니다."
+        )
+        has_speakers = False
+    # 맞대기는 역할과 상관없이 두 전사만 견준다. 문장 단위로 내려간 녹음에서 빠지면
+    # 두 번째 모델로 받아 적어 놓고도 "엇갈린 곳 없음"처럼 보인다.
+    if compare and not has_speakers:
+        warnings.extend(_crosscheck_warnings(utterances, compare, terms))
     result.warnings = warnings + result.warnings
 
     labelled = result.labelled or utterances
     corrections = find_corrections(utterances, set(terms.all_terms), terms.misheard)
     roles_by_tag = {sp.speaker_tag: sp.role for sp in result.speakers}
     facts = extract_facts(labelled, roles_by_tag, terms, corrections, alternate=compare)
+    summary = _summary(labelled, roles_by_tag, terms, consult_date, corrections)
 
-    payload = to_payload(result, facts, corrections)
+    payload = to_payload(result, facts, corrections, summary)
     # 보호자가 미리 남긴 질문마다 물었는지와 답. 질문을 받았을 때만 채워진다.
     payload["registered_questions"] = [asdict(r) for r in result.registered]
     payload["transcript"] = [
@@ -675,6 +714,8 @@ def main(argv: list[str] | None = None) -> int:
             utterances, terms=terms, consult_date=args.date, questions=asked
         )
     )
+    if compare and not has_speakers:
+        warnings.extend(_crosscheck_warnings(utterances, compare, terms))
     result.warnings = warnings + result.warnings
 
     # 역할이 붙은 발화로 넘어간다. 문장 단위로 내려간 경우 입력 발화의
@@ -688,7 +729,8 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     if args.json:
-        print(json.dumps(to_payload(result, facts, corrections), ensure_ascii=False, indent=2, default=str))
+        summary = _summary(labelled, roles_by_tag, terms, args.date, corrections)
+        print(json.dumps(to_payload(result, facts, corrections, summary), ensure_ascii=False, indent=2, default=str))
         return 0
 
     print(f"화자 판정 ({'화자 라벨 있음' if has_speakers else '문장 단위'})")

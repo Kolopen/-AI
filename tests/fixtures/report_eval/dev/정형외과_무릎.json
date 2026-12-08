@@ -1,0 +1,100 @@
+{
+  "department": "정형외과",
+  "expect": {
+    "treatment_notes": [
+      "연골이좀닳아있어요",
+      "퇴행성관절염초기로보입니다",
+      "수술할단계는아닙니다",
+      "오늘한번맞고가시고"
+    ],
+    "medication_name": [
+      "소염진통제",
+      "연골주사"
+    ],
+    "medication_schedule_note": [
+      "하루두번",
+      "아침저녁식후"
+    ],
+    "medication_notes": [
+      "2주치처방해드립니다"
+    ],
+    "next_visit_note": [
+      "2주뒤에다시오셔서"
+    ],
+    "anywhere": [
+      "쪼그려앉거나양반다리는피하시고",
+      "실내자전거",
+      "체중을조금줄이시면"
+    ]
+  },
+  "forbid": [
+    "계단내려갈때",
+    "수술해야하나요",
+    "무릎은좀어떠세요"
+  ],
+  "next_visit_at": null,
+  "summary": [
+    [
+      "diagnosis",
+      "진단",
+      "퇴행성관절염"
+    ],
+    [
+      "medication",
+      "약",
+      "소염진통제"
+    ],
+    [
+      "how",
+      "소염진통제",
+      "하루 2번"
+    ],
+    [
+      "how",
+      null,
+      "식후"
+    ],
+    [
+      "caution",
+      null,
+      "쓰리면"
+    ],
+    [
+      "duration",
+      null,
+      "2주"
+    ],
+    [
+      "lifestyle",
+      "양반다리",
+      "피하기"
+    ],
+    [
+      "lifestyle",
+      "자전거",
+      null
+    ],
+    [
+      "lifestyle",
+      "체중",
+      "줄이기"
+    ],
+    [
+      "next_visit",
+      "다음 진료",
+      "2주 뒤"
+    ]
+  ],
+  "summary_forbid": [
+    [
+      "change",
+      null,
+      null
+    ],
+    [
+      "medication",
+      null,
+      "진통제"
+    ]
+  ]
+}

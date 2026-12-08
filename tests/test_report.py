@@ -221,11 +221,20 @@ def test_숫자_없는_진료_결론도_담는다():
 
 
 def test_같은_낱말로_묻는_질문은_담지_않는다():
-    """"진단"만 보면 환자의 "치매 진단이 뭔가요"가 진료 내용으로 올라간다."""
-    from voice_ai.report import _PLAN
+    """"진단"만 보면 "치매 진단이 뭔가요"가 진료 내용으로 올라간다. 묻는 말은 어느 칸에도 넣지 않는다."""
+    draft = build_report_draft(
+        [
+            Utterance("D", 1_000, 3_000, "치매 진단이 뭔가요?"),
+            Utterance("D", 4_000, 6_000, "검사는 언제 받으셨나요"),
+            Utterance("D", 7_000, 9_000, "약 드시고 불편한 점은 없으셨어요?"),
+        ],
+        {"D": Role.DOCTOR},
+    )
 
-    for question in ("치매 진단이 뭔가요", "검사 언제 받아요", "약 먹으면 졸려요"):
-        assert not _PLAN.search(question), question
+    everything = " ".join(v for v in vars(draft).values() if isinstance(v, str))
+    assert "진단이 뭔가요" not in everything
+    assert "언제 받으셨나요" not in everything
+    assert "불편한 점은 없으셨어요" not in everything
 
 
 ENT_CONDITIONS = frozenset({"중이염", "인후염", "편도염", "기침"})
@@ -278,7 +287,12 @@ def test_수치_없이_병명으로_말한_판단도_소견이다():
     assert "인후염이 가깝고요" in draft.treatment_notes
 
 
-def test_병명이_들어_있어도_판단이_아니면_소견이_아니다():
+def test_병명이_들어_있어도_묻는_말은_소견이_아니다():
+    """병명이 나와도 묻는 말은 담지 않는다. 약을 알려 주는 말과 생활 지도는 진료 내용이다.
+
+    예전에는 판단 꼴("~이 있어요")만 골라 담아서 "물을 자주 드세요" 같은 생활 지도가
+    통째로 빠졌다. 지금은 묻는 말과 인사만 버리고 나머지 의사 말은 담는다.
+    """
     draft = build_report_draft(
         [
             Utterance("D", 5_000, 8_000, "전에 중이염이 있었나요?"),
@@ -289,4 +303,97 @@ def test_병명이_들어_있어도_판단이_아니면_소견이_아니다():
         condition_terms=ENT_CONDITIONS,
     )
 
+    assert "중이염이 있었나요" not in draft.treatment_notes
+    assert "이건 기침약입니다" in draft.treatment_notes
+    assert "물을 자주 드세요" in draft.treatment_notes
+
+
+def _doctor(*lines: str):
+    return build_report_draft(
+        [Utterance("D", i * 5_000, i * 5_000 + 4_000, line) for i, line in enumerate(lines)],
+        {"D": Role.DOCTOR},
+        drug_terms=frozenset({"소염진통제", "진통제", "혈압약", "인공눈물"}),
+        consult_date=dt.date(2026, 12, 8),
+    )
+
+
+def test_고르지_않은_소견도_진료_내용에_담는다():
+    """진료과마다 소견을 말하는 꼴이 달라서 골라 담으면 처음 보는 진료에서 빠진다."""
+    draft = _doctor("오른쪽 고막이 빨갛게 부어 있네요.", "연골이 좀 닳아 있어요.", "왼쪽은 괜찮아요.")
+
+    for said in ("고막이 빨갛게 부어 있네요", "연골이 좀 닳아 있어요", "왼쪽은 괜찮아요"):
+        assert said in draft.treatment_notes
+
+
+def test_인사와_맞장구와_진찰_중_지시는_담지_않는다():
+    draft = _doctor(
+        "어서 오세요.", "네, 알겠습니다.", "아, 소리 내 보세요.", "귀를 볼게요.",
+        "지난번에 피검사하신 거 결과 나왔어요.", "숨을 크게 쉬어 보세요.",
+        # 수납 창구와 결제기 소리가 의사 말로 묶여 들어오는 일이 있다.
+        "결제가 완료되었습니다.", "카드를 제거해 주십시오.", "14,300원입니다.",
+    )
+
     assert draft.treatment_notes == ""
+
+
+def test_생활_지도는_진료_내용에_담는다():
+    draft = _doctor("국물 음식은 좀 줄이시고, 하루 30분 정도 걷기를 하세요.", "식후에 20분 걸으시면 혈당 내리는 데 도움이 됩니다.")
+
+    assert "국물 음식은 좀 줄이시고" in draft.treatment_notes
+    # 때를 말해도 약 이야기가 아니면 복용 방법이 아니다.
+    assert "식후에 20분 걸으시면" in draft.treatment_notes
+    assert draft.medication_schedule_note == ""
+
+
+def test_약이_나와도_치료_계획은_진료_내용이고_주의는_복약_메모다():
+    draft = _doctor(
+        "지금은 수술할 단계는 아니고 약하고 운동으로 먼저 해 보죠.",
+        "오늘은 기억력에 대한 새 약을 처방하지 않겠습니다.",
+        "임의로 용량을 바꾸지는 마세요.",
+        "위가 쓰리면 바로 말씀하세요.",
+    )
+
+    assert "약하고 운동으로 먼저 해 보죠" in draft.treatment_notes
+    # 새 약이 없다는 것도 약이 어떻게 됐는지에 대한 답이다.
+    assert "새 약을 처방하지 않겠습니다" in draft.medication_change_summary
+    assert "임의로 용량을 바꾸지는 마세요" in draft.medication_notes
+
+
+def test_약_이름이_앞_문장에_있어도_복용_방법이다():
+    """실제 녹음: "간 보호제 있잖아요. 그거를 매일 하루에 하나씩만 드시면 되니까"."""
+    draft = _doctor("혈압약 있잖아요.", "그거를 매일 아침에 드시면 됩니다.")
+
+    assert "매일 아침에 드시면" in draft.medication_schedule_note
+
+
+def test_약이_바뀌는_말은_변경_내용에_담는다():
+    draft = _doctor("지금 드시는 혈압약을 5밀리에서 10밀리로 올리겠습니다.", "체중을 조금 줄이시면 좋겠습니다.")
+
+    assert "5밀리에서 10밀리로 올리겠습니다" in draft.medication_change_summary
+    assert "체중을" not in draft.medication_change_summary
+
+
+def test_집에서_해_올_일은_다음_방문_메모다():
+    draft = _doctor("두통 일지 써 오셨네요.", "집에서 아침저녁으로 혈압 재셔서 수첩에 적어 오세요.")
+
+    assert "수첩에 적어 오세요" in draft.next_visit_note
+    # 써 온 것을 본 말은 해 올 일이 아니다.
+    assert "써 오셨네요" not in draft.next_visit_note
+
+
+def test_오셔서라고_해도_예약_날짜다():
+    draft = _doctor("다음 달 15일에 다시 오셔서 각막 상처 확인하겠습니다.")
+
+    assert draft.next_visit_at == "2027-01-15"
+
+
+def test_긴_약_이름에_든_짧은_약_이름은_따로_올리지_않는다():
+    draft = _doctor("소염진통제는 하루 두 번 식후에 드세요.")
+
+    assert draft.medication_name == "소염진통제"
+
+
+def test_아이에게_먹이라는_처방_기간도_담는다():
+    draft = _doctor("항생제는 증상이 좋아져도 7일 동안 끝까지 먹여야 해요.")
+
+    assert "7일 동안 끝까지 먹여야" in draft.medication_notes

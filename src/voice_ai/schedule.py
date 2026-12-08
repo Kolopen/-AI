@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from .models import Utterance
 
 # 방문을 뜻하는 말. 날짜가 예약인지 지난 이야기인지 이걸로 가른다.
-_VISIT = re.compile(r"오세요|오시|오라|와서|와야|뵈|봬|예약|잡아|잡을|방문|내원")
+_VISIT = re.compile(r"오세요|오시|오셔|오실|오라|와서|와야|와\s*주세요|뵈|봬|예약|잡아|잡을|방문|내원")
 
 # 지난 이야기. "작년 10월 20일에 검사하셨죠"를 예약으로 읽으면 안 된다.
 _PAST = re.compile(r"작년|재작년|지난|저번|예전")

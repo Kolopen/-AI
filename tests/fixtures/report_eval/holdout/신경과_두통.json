@@ -1,0 +1,108 @@
+{
+  "department": "신경과",
+  "expect": {
+    "treatment_notes": [
+      "편두통으로생각됩니다",
+      "이상소견은없었습니다",
+      "사진을찍을필요는없어보여요",
+      "예방약도같이시작하겠습니다"
+    ],
+    "medication_schedule_note": [
+      "아프기시작하자마자한알",
+      "하루에두알넘게는",
+      "자기전에한알씩매일"
+    ],
+    "medication_notes": [
+      "두달드셔보고"
+    ],
+    "next_visit_note": [
+      "6주후에뵙겠습니다",
+      "두통일지는계속써주세요"
+    ],
+    "anywhere": [
+      "잠을일정하게주무시고",
+      "끼니거르지마세요",
+      "커피는하루한잔정도로"
+    ]
+  },
+  "forbid": [
+    "한번아프면반나절",
+    "뇌에문제가있는건",
+    "두통일지써오셨네요"
+  ],
+  "next_visit_at": null,
+  "summary": [
+    [
+      "diagnosis",
+      "진단",
+      "편두통"
+    ],
+    [
+      "normal",
+      "진찰",
+      null
+    ],
+    [
+      "how",
+      null,
+      "아프기 시작하자마자"
+    ],
+    [
+      "caution",
+      null,
+      "하루 2알"
+    ],
+    [
+      "how",
+      null,
+      "자기 전"
+    ],
+    [
+      "how",
+      null,
+      "매일"
+    ],
+    [
+      "duration",
+      null,
+      "2달"
+    ],
+    [
+      "lifestyle",
+      "잠",
+      null
+    ],
+    [
+      "lifestyle",
+      "끼니",
+      null
+    ],
+    [
+      "lifestyle",
+      "커피",
+      "1잔"
+    ],
+    [
+      "homework",
+      "두통 일지",
+      null
+    ],
+    [
+      "homework",
+      "진통제",
+      null
+    ],
+    [
+      "next_visit",
+      "다음 진료",
+      "6주 후"
+    ]
+  ],
+  "summary_forbid": [
+    [
+      "diagnosis",
+      null,
+      "두통"
+    ]
+  ]
+}
