@@ -55,6 +55,8 @@ class Settings:
     device: str = "auto"
     threads: int = 4
     speakers: int = 2
+    # 비우면 장치에 맞는 기본값(GPU float16, CPU int8)을 쓴다.
+    compute_type: str | None = None
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> Settings:
@@ -81,6 +83,7 @@ class Settings:
             device=env.get("VOICE_DEVICE", "auto"),
             threads=int(env.get("VOICE_THREADS", "4")),
             speakers=int(env.get("VOICE_SPEAKERS", "2")),
+            compute_type=env.get("VOICE_COMPUTE_TYPE") or None,
         )
 
 
@@ -110,6 +113,7 @@ class Pipeline:
             tokens=Path(),
             num_threads=settings.threads,
             device=settings.device,
+            compute_type=settings.compute_type,
         )
         self._compare = None
         self._compare_engine = compare_engine(settings)
@@ -128,6 +132,7 @@ class Pipeline:
                 tokens=Path(),
                 num_threads=settings.threads,
                 device=settings.device,
+                compute_type=settings.compute_type,
             )
 
     def describe(self) -> dict:

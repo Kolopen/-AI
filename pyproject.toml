@@ -26,6 +26,8 @@ voice-enroll = "voice_ai.enroll:main"
 voice-transcribe = "voice_ai.transcribe:main"
 voice-analyze = "voice_ai.analyze:main"
 voice-serve = "voice_ai.server:main"
+voice-worker = "voice_ai.worker:main"
+voice-fake-bodeul = "voice_ai.fake_bodeul:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

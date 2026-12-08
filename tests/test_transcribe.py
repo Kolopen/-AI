@@ -409,6 +409,23 @@ def test_hotwords_are_capped():
     assert len(build_hotwords("신경과", limit=5)) == 5
 
 
+def test_compute_type_can_be_chosen(monkeypatch):
+    # CPU 는 기계마다 빠른 쪽이 달라서 재 보고 고른다. 안 주면 예전 기본값 그대로다.
+    import sys
+    import types
+
+    seen = []
+    fake = types.ModuleType("faster_whisper")
+    fake.WhisperModel = lambda model, **options: seen.append(options)
+    monkeypatch.setitem(sys.modules, "faster_whisper", fake)
+    from voice_ai.transcribe import FasterWhisper
+
+    FasterWhisper("모델", device="cpu")
+    FasterWhisper("모델", device="cpu", compute_type="float32")
+
+    assert [options["compute_type"] for options in seen] == ["int8", "float32"]
+
+
 def test_faster_whisper_does_not_need_tokens(monkeypatch, capsys):
     # --tokens 를 필수로 두면 토크나이저를 품은 엔진이 아예 못 돈다.
     from voice_ai import transcribe as module

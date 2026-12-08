@@ -405,10 +405,14 @@ class FasterWhisper:
         hotwords: str | None = None,
         device: str = "auto",
         min_logprob: float = -1.0,
+        compute_type: str | None = None,
     ) -> None:
         from faster_whisper import WhisperModel
 
-        resolved_device, compute_type = _resolve_device(device)
+        resolved_device, default_compute_type = _resolve_device(device)
+        # 기본값은 GPU 에서 float16, CPU 에서 int8 이다. CPU 는 기계마다 빠른 쪽이
+        # 달라서(맥의 Accelerate 는 float32 를 쓴다) 재 보고 고를 수 있게 열어 둔다.
+        compute_type = compute_type or default_compute_type
         try:
             self.model = WhisperModel(
                 model,
@@ -801,6 +805,7 @@ def build_recognizer(
     hotwords: str | None = None,
     device: str = "auto",
     min_logprob: float = AVG_LOGPROB_MIN,
+    compute_type: str | None = None,
 ):
     """엔진에 맞는 인식기를 만든다.
 
@@ -842,6 +847,7 @@ def build_recognizer(
             hotwords=hotwords,
             device=device,
             min_logprob=min_logprob,
+            compute_type=compute_type,
         )
     if engine == "sensevoice":
         return sherpa_onnx.OfflineRecognizer.from_sense_voice(

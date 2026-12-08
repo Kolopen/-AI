@@ -4,6 +4,7 @@
 녹음과 결과는 합성이다.
 """
 
+import asyncio
 import datetime as dt
 import threading
 import time
@@ -206,6 +207,44 @@ def test_너무_큰_녹음은_받지_않는다():
     assert analyzer.calls == []
 
 
+def test_올리다_끊기면_받던_것을_지우고_조용히_끝낸다(tmp_path, monkeypatch):
+    monkeypatch.setattr("voice_ai.server.tempfile.mkdtemp", lambda prefix: str(tmp_path))
+    analyzer = FakeAnalyzer()
+    app = create_app(analyzer, ServerSettings(api_key=KEY, allowed_audio_hosts=HOSTS))
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "POST",
+        "scheme": "http",
+        "path": "/v1/analyses/upload",
+        "raw_path": b"/v1/analyses/upload",
+        "query_string": b"",
+        "root_path": "",
+        "headers": [(b"authorization", f"Bearer {KEY}".encode())],
+        "client": ("127.0.0.1", 1),
+        "server": ("testserver", 80),
+    }
+    incoming = [
+        {"type": "http.request", "body": b"half", "more_body": True},
+        {"type": "http.disconnect"},
+    ]
+    sent = []
+
+    async def receive():
+        return incoming.pop(0) if incoming else {"type": "http.disconnect"}
+
+    async def send(message):
+        sent.append(message)
+
+    # 처리되지 않은 예외로 올라오면 여기서 터진다.
+    asyncio.run(app(scope, receive, send))
+
+    assert [m["status"] for m in sent if m["type"] == "http.response.start"] == [400]
+    assert list(tmp_path.iterdir()) == []
+    assert analyzer.calls == []
+
+
 def test_빈_본문은_받지_않는다():
     client, _ = make()
 
@@ -345,6 +384,8 @@ def test_맞대기_엔진은_주는_것에_따라_정한다(tmp_path):
         )
         == "sensevoice"
     )
+    assert Settings.from_env(base).compute_type is None
+    assert Settings.from_env({**base, "VOICE_COMPUTE_TYPE": "float32"}).compute_type == "float32"
     with pytest.raises(RuntimeError, match="VOICE_COMPARE_MODEL"):
         Settings.from_env({**base, "VOICE_COMPARE_TOKENS": "t.txt"})
 

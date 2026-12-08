@@ -38,9 +38,6 @@ import shutil
 import tempfile
 import threading
 import time
-import urllib.error
-import urllib.parse
-import urllib.request
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -48,15 +45,16 @@ from typing import Any, Protocol
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
+from starlette.requests import ClientDisconnect
 
 from . import terminology
 from .pipeline import AnalysisError
+from .fetch import check_audio_url, download
 
 logger = logging.getLogger("voice_ai.server")
 
 QUEUED, RUNNING, DONE, FAILED = "queued", "running", "done", "failed"
 
-_CHUNK = 1024 * 1024
 
 
 class Analyzer(Protocol):
@@ -177,41 +175,6 @@ def _view(job: Job) -> JobView:
 def _remove(path: Path | None) -> None:
     if path is not None:
         path.unlink(missing_ok=True)
-
-
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    """다른 주소로 넘기는 응답은 따라가지 않는다. 허용 목록을 비켜 가는 길이다."""
-
-    def redirect_request(self, *args, **kwargs):  # noqa: ANN002, ANN003
-        return None
-
-
-def check_audio_url(url: str, allowed_hosts: frozenset[str]) -> None:
-    """받아 와도 되는 주소인지 본다. 아니면 ValueError."""
-    parts = urllib.parse.urlsplit(url)
-    if parts.scheme != "https":
-        raise ValueError("https 주소만 받습니다.")
-    if (parts.hostname or "").lower() not in allowed_hosts:
-        raise ValueError("허용되지 않은 호스트입니다.")
-    if parts.username or parts.password:
-        raise ValueError("주소에 계정 정보를 넣을 수 없습니다.")
-
-
-def download(url: str, target: Path, *, max_bytes: int, timeout: float) -> None:
-    """녹음을 받아 파일에 쓴다. 정한 크기를 넘으면 멈춘다."""
-    opener = urllib.request.build_opener(_NoRedirect)
-    try:
-        with opener.open(url, timeout=timeout) as response, target.open("wb") as out:
-            total = 0
-            while block := response.read(_CHUNK):
-                total += len(block)
-                if total > max_bytes:
-                    raise AnalysisError("audio_too_large", "녹음 파일이 너무 큽니다.")
-                out.write(block)
-    except AnalysisError:
-        raise
-    except (urllib.error.URLError, OSError) as error:
-        raise AnalysisError("audio_download_failed", "녹음을 받아 오지 못했습니다.") from error
 
 
 def create_app(
@@ -398,6 +361,11 @@ def create_app(
                     out.write(block)
             if total == 0:
                 raise HTTPException(422, "본문이 비어 있습니다. 녹음 파일을 본문에 실어 보내세요.")
+        except ClientDisconnect:
+            # 올리다 끊긴 것은 사고가 아니다. 앞단 프록시가 크기 제한으로 자를 때도
+            # 이렇게 보인다. 받던 것만 지우고 조용히 끝낸다.
+            _remove(path)
+            raise HTTPException(400, "올리는 도중에 연결이 끊겼습니다.") from None
         except BaseException:
             _remove(path)
             raise

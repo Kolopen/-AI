@@ -7,7 +7,8 @@
 # 돌아다니지 않는다.
 #
 # CTranslate2 4.x 는 CUDA 12 와 cuDNN 9 를 찾는다. 이 바탕 이미지에 둘 다 있다.
-FROM nvidia/cuda:12.6.3-cudnn-runtime-ubuntu24.04
+ARG CUDA_IMAGE=nvidia/cuda:12.8.1-cudnn-runtime-ubuntu24.04
+FROM ${CUDA_IMAGE}
 
 ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONUNBUFFERED=1 \
@@ -37,8 +38,9 @@ COPY src ./src
 RUN pip install --no-deps .
 
 # 루트로 돌리지 않는다. 녹음을 받아 여는 프로그램이다.
-RUN useradd --system --uid 10001 --no-create-home voice
-USER voice
+# 이름을 voice 로 하면 안 된다. Ubuntu 에 같은 이름의 그룹이 이미 있다.
+RUN useradd --system --uid 10001 --no-create-home bodeul
+USER bodeul
 
 EXPOSE 8080
 CMD ["voice-serve", "--host", "0.0.0.0", "--port", "8080"]
