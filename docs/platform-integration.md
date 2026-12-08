@@ -407,6 +407,8 @@ pip install -e ".[transcribe,faster,server]"
 | `VOICE_COMPUTE_TYPE` | | 받아 적는 정밀도. 비우면 GPU `float16`, CPU `int8`. GPU 없는 기계에서 재 보고 고를 때만 쓴다(14절) |
 | `VOICE_API_MAX_AUDIO_MB`, `VOICE_API_MAX_QUEUE`, `VOICE_API_RESULT_TTL_HOURS` | | 200, 20, 24 |
 
+맞대기는 지금 모델 2개(본문 + `VOICE_COMPARE_MODEL`)로 한다. **앞으로 3개로 늘릴 예정이다. 아직 시작하지 않았다.**
+
 ```bash
 voice-serve --host 0.0.0.0 --port 8080
 ```

@@ -1023,6 +1023,7 @@ STT가 두 번 다 똑같이 틀리는 일은 드물다.
 보들 Core API 가 녹음을 맡기고 결과를 찾아가는 서버다. 모델을 한 번 올려 두고
 녹음만 바꿔 넣는다. 본문은 faster-whisper 다. `VOICE_COMPARE_MODEL` 에 다른 학습본
 폴더를 주면 두 모델을 맞대어 엇갈린 숫자·용어를 표시한다.
+맞대는 모델은 앞으로 3개로 늘릴 예정이다(아직 시작하지 않았다).
 
 ```bash
 pip install -e ".[transcribe,faster,server]"
