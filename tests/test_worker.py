@@ -114,7 +114,7 @@ def test_일감을_가져와_분석하고_결과를_올린다(bodeul, audio):
         }
     ]
     assert job.state == DONE
-    assert job.result == RESULT
+    assert job.result == {**RESULT, "meta": {**RESULT["meta"], "department_requested": "신경과"}}
 
 
 def test_사전이_없는_진료과는_실패시키지_않고_공통_사전으로_돌린다(bodeul, audio):
@@ -125,6 +125,27 @@ def test_사전이_없는_진료과는_실패시키지_않고_공통_사전으�
 
     assert analyzer.calls[0]["department"] is None
     assert job.state == DONE
+    assert job.result["meta"]["department_requested"] == "가정의학과"
+
+
+def test_세부_진료과는_같은_계열_사전을_쓰고_적힌_이름은_남긴다(bodeul, audio):
+    job = bodeul.board.add(audio, department="소화기 내과", speakers=2)
+    worker, analyzer = make_worker(bodeul)
+
+    assert worker.run_once() is True
+
+    assert analyzer.calls[0]["department"] == "내과"
+    assert job.result["meta"]["department_requested"] == "소화기 내과"
+
+
+def test_진료과가_없으면_공통_사전이고_비어_있다고_남긴다(bodeul, audio):
+    job = bodeul.board.add(audio, speakers=2)
+    worker, analyzer = make_worker(bodeul)
+
+    assert worker.run_once() is True
+
+    assert analyzer.calls[0]["department"] is None
+    assert job.result["meta"]["department_requested"] is None
 
 
 def test_일감이_없으면_아무것도_하지_않는다(bodeul):
@@ -378,7 +399,7 @@ def test_결과를_못_올리면_간격을_두고_다시_올린다():
     worker.run_once()
 
     assert slept == [2, 5]
-    assert client.results == [("j1", 1, RESULT)]
+    assert client.results == [("j1", 1, {**RESULT, "meta": {**RESULT["meta"], "department_requested": None}})]
 
 
 def test_끝내_못_올리면_버린다():

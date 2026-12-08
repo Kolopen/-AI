@@ -269,7 +269,7 @@ Core API 는 결과를 받아 저장한 직후에 부른다. 부르지 않아도
 | `transcript` | 대화 전문. 줄마다 시각(ms), 화자, 역할, 글 | 매니저 확인 화면 |
 | `term_corrections` | 사전으로 바로잡은 용어 | 검수 |
 | `operations` | 운영 점검. `counts` 는 종류별 개수, `details` 는 원문. 종류: `unresolved_speaker`(역할을 못 정함), `split_suspected`(한 사람이 둘로 갈린 듯), `number_disagreement`(두 엔진이 숫자를 다르게 들음), `term_disagreement`(용어를 다르게 들음), `confusable_term`, `unspaced_transcript`, `term_correction`, `doctor_not_found`(화자분리로 의사를 못 찾아 문장 단위로 다시 판정함), `diarization_collapsed`(화자분리가 한 사람만 내놓아 문장 단위로 판정함), `other` | 관리자 화면. **매니저·보호자에게 보이지 않는다** |
-| `meta` | 쓴 모델, 녹음 길이, 말소리 길이, 걸린 시간, 맞대기를 했는지 | 기록·문제 추적 |
+| `meta` | 쓴 모델, 녹음 길이, 말소리 길이, 걸린 시간, 맞대기를 했는지, 쓴 사전(`department`). 작업기로 받은 일감이면 예약에 적힌 진료과(`department_requested`)도 | 기록·문제 추적. 어느 과 녹음이 많은지, 어느 과 사전이 모자란지 세는 데 쓴다 |
 
 `facts.measurements`, `facts.scores` 의 안쪽 모양은 `src/voice_ai/facts.py` 의 `Measurement`, `Score` 를 본다.
 

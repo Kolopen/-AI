@@ -39,6 +39,18 @@ def test_unknown_department_names_what_exists():
         terminology.load("존재하지않는과")
 
 
+def test_department_written_in_a_booking_is_matched_to_a_dictionary():
+    assert terminology.resolve("내과") == "내과"
+    assert terminology.resolve(" 이비인후 과 ") == "이비인후과"
+    assert terminology.resolve("소화기내과") == "내과"
+    assert terminology.resolve("소아신경과") == "신경과"
+    # 이름이 비슷해도 다른 과다. 공통 사전으로 돌린다.
+    assert terminology.resolve("신경외과") is None
+    assert terminology.resolve("가정의학과") is None
+    assert terminology.resolve("") is None
+    assert terminology.resolve(None) is None
+
+
 def test_confusable_pairs_are_both_present():
     """신장(콩팥)과 심장은 실제 녹음에서 서로 잘못 전사됐다.
 

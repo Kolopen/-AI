@@ -300,12 +300,12 @@ class Worker:
                 max_bytes=self._settings.max_audio_bytes,
                 timeout=self._settings.download_timeout_seconds,
             )
-            department = params["department"]
-            if department and department not in terminology.available():
-                # 예약에 적힌 진료과 이름은 병원마다 다르다. 사전이 없다고 초안을 못 만들면 안 되므로
-                # 공통 사전으로 돌린다. 과 이름은 로그에 남기지 않는다.
+            requested = params["department"]
+            # 예약에 적힌 진료과 이름은 사람마다 다르게 적는다. 맞는 사전이 없다고 초안을 못 만들면
+            # 안 되므로 공통 사전으로 돌린다. 과 이름은 로그에 남기지 않는다.
+            department = terminology.resolve(requested)
+            if requested and department is None:
                 logger.info("일감 %s: 사전이 없는 진료과라 공통 사전으로 돌립니다.", job_id)
-                department = None
             result = self._analyzer.run(
                 audio_path,
                 department=department,
@@ -338,6 +338,9 @@ class Worker:
         finally:
             audio_path.unlink(missing_ok=True)
 
+        # 예약에 적힌 진료과를 그대로 결과에 남긴다. 어느 과 녹음이 얼마나 들어오는지, 어느 과 사전이
+        # 모자란지를 나중에 셀 수 있게 한다. meta.department 는 실제로 쓴 사전이다.
+        result = {**result, "meta": {**result.get("meta", {}), "department_requested": requested}}
         self._report_result(job_id, attempt, result)
         logger.info("일감 %s 완료 (%.1f초)", job_id, time.monotonic() - started)
         return True

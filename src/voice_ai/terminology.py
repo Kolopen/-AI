@@ -61,6 +61,22 @@ def available() -> list[str]:
     return sorted(p.stem for p in TERMS_DIR.glob("*.txt") if p.stem != COMMON)
 
 
+def resolve(department: str | None) -> str | None:
+    """예약에 적힌 진료과 이름을 쓸 사전 이름으로 맞춘다. 맞는 사전이 없으면 None(공통 사전).
+
+    예약에는 사람이 진료과를 직접 적는다. 띄어쓰기를 무시하고, "소화기내과"·"소아신경과"처럼
+    세부 과는 이름 끝이 같은 사전(내과, 신경과)을 쓴다. 여럿이 맞으면 가장 긴 이름을 고른다.
+    """
+    if not department:
+        return None
+    name = re.sub(r"\s+", "", department)
+    known = available()
+    if name in known:
+        return name
+    matches = [k for k in known if name.endswith(k)]
+    return max(matches, key=len) if matches else None
+
+
 def _read(path: Path) -> Terminology:
     buckets: dict[str, set[str]] = {
         "drug": set(), "condition": set(), "test": set(), "lifestyle": set()
